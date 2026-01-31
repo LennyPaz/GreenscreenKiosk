@@ -365,27 +365,39 @@ function insertDefaultSettings() {
 }
 
 /**
- * Seed default themes (Nature category)
+ * Seed default themes (Nature, Urban, Halloween, Abstract)
  */
 function seedDefaultThemes() {
   try {
-    const checkStmt = db.prepare('SELECT COUNT(*) as count FROM themes');
-    checkStmt.step();
-    const count = checkStmt.getAsObject().count;
-    checkStmt.free();
+    const defaultThemes = [
+      { name: 'Nature',    tab_name: 'Nature',    sort_order: 0 },
+      { name: 'Urban',     tab_name: 'Urban',     sort_order: 1 },
+      { name: 'Halloween', tab_name: 'Halloween', sort_order: 2 },
+      { name: 'Abstract',  tab_name: 'Abstract',  sort_order: 3 },
+    ];
 
-    if (count > 0) {
-      return; // Already have themes
+    let seeded = 0;
+    defaultThemes.forEach(theme => {
+      const checkStmt = db.prepare('SELECT COUNT(*) as count FROM themes WHERE tab_name = ?');
+      checkStmt.bind([theme.tab_name]);
+      checkStmt.step();
+      const exists = checkStmt.getAsObject().count > 0;
+      checkStmt.free();
+
+      if (!exists) {
+        const insertStmt = db.prepare(`
+          INSERT INTO themes (name, tab_name, enabled, sort_order)
+          VALUES (?, ?, 1, ?)
+        `);
+        insertStmt.run([theme.name, theme.tab_name, theme.sort_order]);
+        insertStmt.free();
+        seeded++;
+      }
+    });
+
+    if (seeded > 0) {
+      console.log(`✓ Seeded ${seeded} default theme(s)`);
     }
-
-    // Insert default "Nature" theme
-    const stmt = db.prepare(`
-      INSERT INTO themes (name, tab_name, enabled, sort_order)
-      VALUES ('Nature', 'Nature', 1, 0)
-    `);
-    stmt.run();
-    stmt.free();
-    console.log('✓ Seeded default themes');
   } catch (error) {
     console.warn('⚠ Error seeding themes:', error.message);
   }

@@ -219,8 +219,8 @@ async function loadDashboardData() {
   try {
     // Fetch statistics and transactions in parallel
     const [statsResponse, transactionsResponse] = await Promise.all([
-      fetch(`${API_BASE_URL}/statistics`),
-      fetch(`${API_BASE_URL}/transactions`)
+      mockFetch(`${API_BASE_URL}/statistics`),
+      mockFetch(`${API_BASE_URL}/transactions`)
     ]);
     
     if (!statsResponse.ok || !transactionsResponse.ok) {
@@ -618,7 +618,7 @@ async function bulkMarkComplete() {
   
   try {
     const promises = Array.from(state.selectedOrders).map(customerNumber =>
-      fetch(`${API_BASE_URL}/transactions/${customerNumber}/status`, {
+      mockFetch(`${API_BASE_URL}/transactions/${customerNumber}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ field: 'status_picked_up', value: true })
@@ -746,7 +746,7 @@ async function printReceipt(customerNumber) {
     console.log('Fetching transaction:', customerNumber);
 
     // Fetch transaction from API to get parsed fields
-    const response = await fetch(`${API_BASE_URL}/transactions/${customerNumber}`);
+    const response = await mockFetch(`${API_BASE_URL}/transactions/${customerNumber}`);
     if (!response.ok) {
       console.error('API response not OK:', response.status);
       showToast('Transaction not found', 'error');
@@ -1356,7 +1356,7 @@ async function viewTransactionDetails(customerNumber) {
     closeModal('emailDashboardModal');
     closeModal('analyticsModal');
 
-    const response = await fetch(`${API_BASE_URL}/transactions/${customerNumber}`);
+    const response = await mockFetch(`${API_BASE_URL}/transactions/${customerNumber}`);
 
     if (!response.ok) {
       throw new Error('Transaction not found');
@@ -1392,7 +1392,7 @@ function openReceiptImages(customerNumber) {
     const dateAndLast4 = parts.length >= 3 ? `${parts[1]}-${parts[2]}` : receiptStr.slice(-4);
 
     // Trigger server to open File Explorer, which will bring window to front
-    fetch(`${API_BASE_URL}/open-folder-search`, {
+    mockFetch(`${API_BASE_URL}/open-folder-search`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -1626,7 +1626,7 @@ function createStatusCheckbox(transaction, field, label) {
 
 async function updateTransactionStatus(customerNumber, field, value) {
   try {
-    const response = await fetch(`${API_BASE_URL}/transactions/${customerNumber}/status`, {
+    const response = await mockFetch(`${API_BASE_URL}/transactions/${customerNumber}/status`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ field, value })
@@ -1674,7 +1674,7 @@ async function saveOperatorNotes(customerNumber) {
   const notes = document.getElementById('operatorNotes').value;
 
   try {
-    const response = await fetch(`${API_BASE_URL}/transactions/${customerNumber}/notes`, {
+    const response = await mockFetch(`${API_BASE_URL}/transactions/${customerNumber}/notes`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ notes })
@@ -1863,7 +1863,7 @@ async function createOrdersTimeChart() {
   
   try {
     // Fetch hourly data from API
-    const response = await fetch(`${API_BASE_URL}/analytics/orders-by-hour?date=${selectedDate}`);
+    const response = await mockFetch(`${API_BASE_URL}/analytics/orders-by-hour?date=${selectedDate}`);
     if (!response.ok) throw new Error('Failed to fetch hourly data');
     
     const data = await response.json();
@@ -2280,9 +2280,16 @@ function showToast(message, type = 'info') {
 function updateConnectionStatus(status) {
   const dot = document.getElementById('statusDot');
   const text = document.getElementById('statusText');
-  
+
   dot.className = 'status-dot';
-  
+
+  // If in demo mode, always show demo status
+  if (typeof _serverAvailable !== 'undefined' && _serverAvailable === false) {
+    dot.style.background = '#f59e0b';
+    text.textContent = 'Demo Mode';
+    return;
+  }
+
   switch (status) {
     case 'online':
       dot.classList.add('online');

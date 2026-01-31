@@ -20,6 +20,7 @@
   /* Accent colors */
   --color-accent: #f59e0b;         /* Amber - CTAs */
   --color-success: #10b981;        /* Green - success states */
+  --color-success-dark: #047857;   /* Dark green - hover/active */
   --color-warning: #f59e0b;        /* Amber - warnings */
   --color-error: #ef4444;          /* Red - errors */
   --color-info: #3b82f6;           /* Blue - info */
@@ -56,7 +57,7 @@
      ============================================ */
   --gradient-primary: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   --gradient-secondary: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
-  --gradient-success: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+  --gradient-success: linear-gradient(135deg, #1a8fff 0%, #0abfbc 100%);
   --gradient-sunset: linear-gradient(135deg, #fa709a 0%, #fee140 100%);
   --gradient-ocean: linear-gradient(135deg, #2afadf 0%, #4c83ff 100%);
   --gradient-purple: linear-gradient(135deg, #9d50bb 0%, #6e48aa 100%);
@@ -179,7 +180,7 @@
   /* ============================================
      LAYOUT
      ============================================ */
-  --header-height: 45px;
+  --header-height: 80px;
   --footer-height: 80px; /* INCREASED for progress navigation buttons */
   --progress-bar-height: 80px;
 }
@@ -521,6 +522,12 @@ input, button, textarea, select {
   cursor: not-allowed;
   transform: none;
   box-shadow: var(--shadow-sm);
+  filter: grayscale(30%);
+}
+
+.btn:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* ============================================
@@ -1046,6 +1053,11 @@ input, button, textarea, select {
   background: var(--color-primary);
 }
 
+.keyboard__key:focus-visible {
+  outline: 3px solid var(--color-primary-light);
+  outline-offset: 2px;
+}
+
 .keyboard__key--wide {
   grid-column: span 2;
 }
@@ -1059,7 +1071,12 @@ input, button, textarea, select {
 }
 
 .keyboard__key--delete:hover {
-  background: #d32f2f;
+  background: #dc2626;
+}
+
+.keyboard__key--delete:focus-visible {
+  outline: 3px solid var(--color-error);
+  outline-offset: 2px;
 }
 
 .keyboard__key--shortcut {
@@ -1069,7 +1086,8 @@ input, button, textarea, select {
 }
 
 .keyboard__key--shortcut:hover {
-  background: #0288d1;
+  background: var(--color-info);
+  filter: brightness(0.85);
 }
 
 .keyboard__key--caps {
@@ -1857,4 +1875,39 @@ input, textarea {
     transform: translateX(400px);
     opacity: 0;
   }
+}
+
+/* ============================================
+   RESPONSIVE FALLBACKS
+   ============================================ */
+
+/* Delivery/quantity grid fallback for smaller screens */
+@media (max-width: 900px) {
+  .delivery-btn {
+    min-height: 200px !important;
+  }
+}
+
+/* Attract screen CTA overflow prevention */
+@media (max-width: 1200px) {
+  #attractScreen p[style*="font-size: 84px"] {
+    font-size: 48px !important;
+    white-space: normal !important;
+  }
+}
+
+/* ============================================
+   DELIVERY & QUANTITY BUTTON HOVER STATES
+   ============================================ */
+
+.delivery-btn:hover,
+.quantity-btn:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.15), var(--shadow-lg) !important;
+}
+
+.delivery-btn:focus-visible,
+.quantity-btn:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
 }

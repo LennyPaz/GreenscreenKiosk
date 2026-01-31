@@ -74,8 +74,40 @@ async function autoImportBackgrounds() {
         return;
       }
 
-      // Get display name from filename
-      const displayName = file
+      // Descriptive display name lookup
+      const displayNameMap = {
+        'nature-2.jpg': 'Pine Forest Pathway',
+        'nature-3.jpg': 'Underwater Ocean',
+        'nature-4.jpg': 'Blue Sky Meadow',
+        'nature-5.jpg': 'Mountain Sunset',
+        'nature-6.jpeg': 'Tropical Beach Sunrise',
+        'nature-7.jpg': 'Woodland Deer',
+        'nature-8.jpg': 'Alpine Wildflowers',
+        'urban-1.jpg': 'Washington Monument',
+        'urban-2.jpg': 'Toronto Flatiron',
+        'urban-3.jpg': 'Paris Eiffel Tower',
+        'urban-4.jpg': 'Brooklyn Bridge',
+        'urban-5.jpg': 'Tokyo Neon District',
+        'urban-7.jpg': 'U.S. Capitol Building',
+        'urban-8.jpg': 'Manhattan Bridge DUMBO',
+        'urban-10.jpg': 'Hollywood Palm Drive',
+        'urban-11.jpg': 'Chicago City Sunset',
+        'urban-12.jpg': 'Louvre Museum Night',
+        'urban-13.jpg': 'Tokyo Lantern Alley',
+        'halloween-1.jpg': 'Pumpkin Patch',
+        'halloween-2.jpg': 'Blood Moon',
+        'halloween-3.jpg': 'Haunted Village',
+        'halloween-4.jpg': 'Dark Forest Path',
+        'halloween-5.jpg': 'Skull & Bones',
+        'halloween-6.jpg': 'Autumn Lantern',
+        'halloween-7.jpg': 'Black Cat',
+        'abstract-1.jpg': 'Cosmic Bokeh Lights',
+        'abstract-2.jpg': 'Ocean Blue Gradient',
+        'abstract-3.jpg': 'Pink Marble Swirl',
+      };
+
+      // Get display name from lookup map, fallback to filename transform
+      const displayName = displayNameMap[file] || file
         .replace(/\.(jpg|jpeg|png|gif)$/i, '')
         .replace(/-/g, ' ')
         .replace(/\b\w/g, l => l.toUpperCase());
@@ -89,7 +121,7 @@ async function autoImportBackgrounds() {
           enabled: 1,
           sort_order: 0
         });
-        console.log(`[STARTUP] ✓ Imported ${file} → ${themeName} theme`);
+        console.log(`[STARTUP] ✓ Imported ${file} → ${themeName} theme (${displayName})`);
         imported++;
       } catch (error) {
         console.error(`[STARTUP] ✗ Failed to import ${file}:`, error.message);
@@ -329,10 +361,79 @@ app.post('/api/generate-ai-background', async (req, res) => {
     const apiKey = settings?.openai_api_key;
 
     if (!apiKey) {
-      console.log('❌ API key not found in settings');
-      return res.status(500).json({
-        success: false,
-        error: 'OpenAI API key not configured. Please add your API key in settings.'
+      console.log('🎭 No API key configured - using demo mode');
+
+      // Demo mode: simulate AI generation with a short delay
+      await new Promise(resolve => setTimeout(resolve, 3000));
+
+      // Pick a random existing background image to use as the "generated" result
+      const backgroundsDir = path.join(__dirname, '../public/backgrounds');
+      let demoImagePath;
+      let demoBuffer;
+
+      try {
+        const bgFiles = fs.readdirSync(backgroundsDir)
+          .filter(file => /\.(jpg|jpeg|png)$/i.test(file));
+
+        if (bgFiles.length > 0) {
+          const randomFile = bgFiles[Math.floor(Math.random() * bgFiles.length)];
+          demoImagePath = path.join(backgroundsDir, randomFile);
+          demoBuffer = fs.readFileSync(demoImagePath);
+        }
+      } catch (err) {
+        console.error('Demo mode: error reading backgrounds directory:', err);
+      }
+
+      // Fallback: if no backgrounds found, check ai_backgrounds directory
+      if (!demoBuffer) {
+        try {
+          const aiDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
+          const aiFiles = fs.readdirSync(aiDir)
+            .filter(file => /\.(jpg|jpeg|png)$/i.test(file));
+          if (aiFiles.length > 0) {
+            const randomFile = aiFiles[Math.floor(Math.random() * aiFiles.length)];
+            demoImagePath = path.join(aiDir, randomFile);
+            demoBuffer = fs.readFileSync(demoImagePath);
+          }
+        } catch (err) {
+          console.error('Demo mode: error reading ai_backgrounds directory:', err);
+        }
+      }
+
+      if (!demoBuffer) {
+        return res.status(500).json({
+          success: false,
+          error: 'Demo mode: no background images found to use as demo result'
+        });
+      }
+
+      // Save a copy as a temp AI background file
+      const timestamp = Date.now();
+      const randomId = Math.random().toString(36).substring(7);
+      const tempFilename = `temp-ai-${timestamp}-${randomId}.png`;
+      const aiBackgroundsDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
+
+      if (!fs.existsSync(aiBackgroundsDir)) {
+        fs.mkdirSync(aiBackgroundsDir, { recursive: true });
+      }
+
+      const tempFilePath = path.join(aiBackgroundsDir, tempFilename);
+      fs.writeFileSync(tempFilePath, demoBuffer);
+
+      const ext = demoImagePath.split('.').pop().toLowerCase();
+      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
+      const base64 = `data:${mimeType};base64,${demoBuffer.toString('base64')}`;
+      const webPath = `/images/ai_backgrounds/${tempFilename}`;
+
+      console.log('🎭 Demo mode: returning random background as AI result');
+
+      return res.json({
+        success: true,
+        imageBase64: base64,
+        imagePath: webPath,
+        tempFilename: tempFilename,
+        prompt,
+        demoMode: true
       });
     }
 

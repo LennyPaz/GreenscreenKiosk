@@ -12,10 +12,10 @@
     <div class="header-container">
       <h1 class="dashboard-title">Greenscreen Kiosk</h1>
       <div class="header-actions">
-        <button class="btn btn-secondary" id="darkModeToggle" title="Toggle Dark Mode">
+        <button class="btn btn-secondary" id="darkModeToggle" title="Toggle Dark Mode" aria-label="Toggle dark mode">
           <span class="btn-icon" id="darkModeIcon">🌙</span>
         </button>
-        <button class="btn btn-secondary" id="analyticsBtn">
+        <button class="btn btn-secondary" id="analyticsBtn" aria-label="View analytics">
           <span class="btn-icon">📈</span>
           Analytics
         </button>
@@ -311,6 +311,8 @@
 
   <!-- Chart.js for analytics -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+  <!-- Mock data for offline/demo mode -->
+  <script src="mock-data-operator.js"></script>
   <script src="dashboard.js"></script>
 </body>
 </html>

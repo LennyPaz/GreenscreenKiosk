@@ -95,7 +95,7 @@ function parseConfig(configText) {
 async function loadConfig() {
   try {
     // Try to load from API first (new database-driven config)
-    const response = await fetch('http://localhost:5000/api/config');
+    const response = await mockFetch('http://localhost:5000/api/config');
 
     if (response.ok) {
       const config = await response.json();
@@ -120,6 +120,19 @@ async function loadConfig() {
       emailPricing: { 1: 10, 2: 11, 3: 12, 4: 12.5, 5: 13 }
     };
   }
+}
+
+// ============================================
+// BACKGROUND IMAGE PRELOADER
+// ============================================
+function preloadBackgroundImages(backgrounds) {
+  if (!backgrounds || backgrounds.length === 0) return;
+  console.log(`[PRELOAD] Preloading ${backgrounds.length} background images...`);
+  backgrounds.forEach(bg => {
+    const img = new Image();
+    img.src = `/public/backgrounds/${bg.filename}`;
+  });
+  console.log('[PRELOAD] All background images queued for preload');
 }
 
 // ============================================
@@ -160,7 +173,7 @@ async function generateAIBackground(prompt) {
     render();
 
     // Call server endpoint to generate AI background
-    const response = await fetch('http://localhost:5000/api/generate-ai-background', {
+    const response = await mockFetch('http://localhost:5000/api/generate-ai-background', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt })
@@ -181,7 +194,8 @@ async function generateAIBackground(prompt) {
     state.aiGeneratedImages[state.currentPhotoIndex] = {
       base64: base64,
       path: imagePath,
-      tempFilename: tempFilename
+      tempFilename: tempFilename,
+      demoMode: data.demoMode || false
     };
 
     console.log('✅ AI background generation complete');
@@ -215,7 +229,7 @@ async function generateAIBackground(prompt) {
     const previewArea = document.querySelector('.background-preview-area');
     if (previewArea) {
       previewArea.innerHTML = `
-        <div style="width: 100%; height: 100%; background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
+        <div style="width: 100%; height: 100%; background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
           <div style="font-size: 64px; margin-bottom: 20px;">❌</div>
           <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">Generation Failed</div>
           <div style="font-size: 15px; color: rgba(255,255,255,0.95); margin-bottom: 24px; max-width: 400px; line-height: 1.5; background: rgba(0,0,0,0.2); padding: 16px; border-radius: 8px;">
@@ -405,10 +419,10 @@ function createPricePreviewBadge() {
   if (!state.priceBreakdownExpanded) {
     return `
       <div id="pricePreviewContainer" style="position: fixed; bottom: 100px; right: 20px; z-index: 90;">
-        <button id="pricePreviewBadge" style="background: var(--gradient-success); padding: 16px 24px; border-radius: 16px; box-shadow: var(--shadow-2xl); display: flex; flex-direction: column; align-items: center; animation: slideUp 0.3s ease-out; border: none; cursor: pointer; transition: all 0.3s ease; min-width: 140px;" onmouseover="this.style.transform='translateY(-4px) scale(1.05)'; this.style.boxShadow='0 32px 80px rgba(0, 0, 0, 0.3)'" onmouseout="this.style.transform='translateY(0) scale(1)'; this.style.boxShadow='0 24px 64px rgba(0, 0, 0, 0.25)'">
-          <div style="font-size: 12px; color: white; margin-bottom: 4px; font-weight: 600; letter-spacing: 1px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">CURRENT TOTAL</div>
+        <button id="pricePreviewBadge" style="background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%); padding: 16px 24px; border-radius: 16px; box-shadow: var(--shadow-2xl); display: flex; flex-direction: column; align-items: center; animation: slideUp 0.3s ease-out; border: none; cursor: pointer; transition: all 0.3s ease; min-width: 140px;" onmouseover="this.style.transform='translateY(-4px) scale(1.05)'; this.style.boxShadow='0 32px 80px rgba(0, 0, 0, 0.3)'" onmouseout="this.style.transform='translateY(0) scale(1)'; this.style.boxShadow='0 24px 64px rgba(0, 0, 0, 0.25)'">
+          <div style="font-size: 14px; color: white; margin-bottom: 4px; font-weight: 700; letter-spacing: 1px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">CURRENT TOTAL</div>
           <div id="pricePreview" style="font-size: 36px; font-weight: bold; color: white; line-height: 1; text-shadow: 0 1px 4px rgba(0,0,0,0.5);">$${currentPrice.toFixed(2)}</div>
-          <div style="font-size: 11px; color: white; margin-top: 4px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">Click for breakdown ↑</div>
+          <div style="font-size: 13px; color: white; margin-top: 4px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">Click for breakdown ↑</div>
         </button>
       </div>
     `;
@@ -417,7 +431,7 @@ function createPricePreviewBadge() {
   // Expanded breakdown view
   return `
     <div id="pricePreviewContainer" style="position: fixed; bottom: 100px; right: 20px; z-index: 90; max-width: 360px;">
-      <div style="background: var(--gradient-success); padding: 20px; border-radius: 16px; box-shadow: var(--shadow-2xl); animation: slideUp 0.3s ease-out;">
+      <div style="background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%); padding: 20px; border-radius: 16px; box-shadow: var(--shadow-2xl); animation: slideUp 0.3s ease-out;">
         <!-- Header with close button -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
           <div style="font-size: 16px; color: white; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">PRICE BREAKDOWN</div>
@@ -729,7 +743,7 @@ async function submitOrderToAPI() {
     console.log('Submitting order to API...', orderData);
 
     // Submit to backend
-    const response = await fetch('http://localhost:5000/api/transactions', {
+    const response = await mockFetch('http://localhost:5000/api/transactions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -871,7 +885,7 @@ function createKeyboard(inputId, includeEmailShortcuts = false) {
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
     ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
     ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-    ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '-', "'", '.', 'COM'],
+    ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '-', "'", '.'],
     ['SHIFT', 'CAPS', 'SPACE', 'DELETE']
   ];
 
@@ -895,8 +909,7 @@ function createKeyboard(inputId, includeEmailShortcuts = false) {
         '@GMAIL': '@gmail.com',
         '@YAHOO': '@yahoo.com',
         '@HOTMAIL': '@hotmail.com',
-        '@OUTLOOK': '@outlook.com',
-        'COM': '.com'
+        '@OUTLOOK': '@outlook.com'
       }[key] || key;
 
       html += `<button class="${classes.join(' ')}" data-key="${key}" data-input-id="${inputId}">
@@ -964,8 +977,6 @@ function attachKeyboardListeners() {
         input.value = input.value.slice(0, -1);
       } else if (key === 'SPACE') {
         input.value += ' ';
-      } else if (key === 'COM') {
-        input.value += '.com';
       } else if (key === '@GMAIL') {
         input.value += '@gmail.com';
       } else if (key === '@YAHOO') {
@@ -1217,10 +1228,10 @@ function createWelcomeScreen() {
 function createPhotoQuantityScreen() {
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Number of Photos</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; max-height: calc(100vh - 80px - 50px);">
@@ -1264,14 +1275,14 @@ async function createBackgroundScreen() {
 
   try {
     // Fetch themes
-    const themesResponse = await fetch('http://localhost:5000/api/themes/enabled');
+    const themesResponse = await mockFetch('http://localhost:5000/api/themes/enabled');
     if (themesResponse.ok) {
       const themesData = await themesResponse.json();
       themes = themesData.themes || [];
     }
 
     // Fetch all backgrounds
-    const backgroundsResponse = await fetch('http://localhost:5000/api/backgrounds');
+    const backgroundsResponse = await mockFetch('http://localhost:5000/api/backgrounds');
     if (backgroundsResponse.ok) {
       const backgroundsData = await backgroundsResponse.json();
       backgrounds = backgroundsData.backgrounds || [];
@@ -1283,7 +1294,7 @@ async function createBackgroundScreen() {
       useFilesystemFallback = true;
 
       // Try to fetch list of files from backgrounds directory via API
-      const filesResponse = await fetch('http://localhost:5000/api/backgrounds/scan-directory');
+      const filesResponse = await mockFetch('http://localhost:5000/api/backgrounds/scan-directory');
       if (filesResponse.ok) {
         const filesData = await filesResponse.json();
         backgrounds = filesData.backgrounds || [];
@@ -1304,6 +1315,9 @@ async function createBackgroundScreen() {
   if (backgrounds.length === 0) {
     console.warn('[BACKGROUNDS] No backgrounds available - user needs to upload via settings');
   }
+
+  // Preload all background images into browser cache for instant display
+  preloadBackgroundImages(backgrounds);
 
   // Get selected theme (default to first theme)
   const selectedTheme = state.backgroundCategory || themes[0]?.tab_name;
@@ -1344,13 +1358,13 @@ async function createBackgroundScreen() {
   return `
     <div class="screen">
       <!-- IMPROVED HEADER: Larger touch targets (MO1) -->
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); text-align: center;">
           <div style="font-size: 24px; font-weight: 700;">${headerTitle}</div>
           ${!state.useSameBackground && state.photoQuantity > 1 ? `<div style="font-size: 14px; color: var(--color-gray-600); margin-top: 4px;">Choose background for this photo</div>` : ''}
         </div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; padding: 0; overflow: hidden; max-height: calc(100vh - 80px - 50px);">
@@ -1358,7 +1372,7 @@ async function createBackgroundScreen() {
         <div style="display: flex; gap: 8px; padding: 10px 12px; background: var(--color-gray-100); border-bottom: 2px solid var(--color-border); overflow-x: auto;">
           ${themes.map(theme => `
             <button class="category-tab ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'category-tab--active' : ''}" data-category="${theme.tab_name}"
-                    style="flex: 1; padding: 16px 20px; border-radius: 10px; font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
+                    style="flex: 1; padding: 16px 20px; border-radius: var(--radius-sm); font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
                     background: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'var(--gradient-primary)' : 'white'};
                     color: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'white' : 'var(--color-gray-700)'};
                     box-shadow: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'var(--shadow-md)' : 'var(--shadow-sm)'}; min-height: 60px; min-width: 120px;">
@@ -1368,8 +1382,8 @@ async function createBackgroundScreen() {
           <!-- CUSTOM TAB (show if EITHER customBackground OR aiCustom is enabled) -->
           ${(state.config?.features?.customBackground || state.config?.features?.aiCustom) ? `
             <button class="category-tab ${state.aiCustomSelected ? 'category-tab--active' : ''}" data-category="ai-custom"
-                    style="flex: 1; padding: 16px 20px; border-radius: 10px; font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
-                    background: ${state.aiCustomSelected ? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)' : 'white'};
+                    style="flex: 1; padding: 16px 20px; border-radius: var(--radius-sm); font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
+                    background: ${state.aiCustomSelected ? 'var(--gradient-primary)' : 'white'};
                     color: ${state.aiCustomSelected ? 'white' : 'var(--color-gray-700)'};
                     box-shadow: ${state.aiCustomSelected ? 'var(--shadow-md)' : 'var(--shadow-sm)'}; min-height: 60px; min-width: 120px;">
               Custom
@@ -1417,7 +1431,7 @@ async function createBackgroundScreen() {
                     const subtitle = isAIMode ? 'Describe what you want AI to create' : 'Describe for photographer to create';
 
                     return `
-                      <div style="background: linear-gradient(135deg, ${isAIMode ? '#667eea 0%, #764ba2 100%' : '#10b981 0%, #059669 100%'});
+                      <div style="background: ${isAIMode ? 'var(--gradient-primary)' : 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)'};
                                   border-radius: 8px; padding: 16px; text-align: center; min-height: 60px; display: flex; flex-direction: column; justify-content: center;">
                         <div style="font-size: 18px; font-weight: 700; color: white; margin-bottom: 4px;">
                           ${icon} ${title}
@@ -1454,7 +1468,7 @@ async function createBackgroundScreen() {
                 <!-- Fixed position instructional text (always present, conditionally visible) -->
                 <div style="min-height: ${state.aiGeneratedImages[state.currentPhotoIndex] ? '52px' : '0'}; transition: min-height 0.2s;">
                   ${state.aiGeneratedImages[state.currentPhotoIndex] ? `
-                    <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 8px; padding: 10px; text-align: center;">
+                    <div style="background: var(--gradient-primary); border-radius: 8px; padding: 10px; text-align: center;">
                       <div style="font-size: 13px; font-weight: 600; color: white;">
                         💡 Want a different image? Type a new prompt above and click Regenerate
                       </div>
@@ -1491,7 +1505,7 @@ async function createBackgroundScreen() {
                       box-shadow: ${isSelectedBg(bg.id) ? '0 0 0 4px rgba(16,185,129,0.3), var(--shadow-lg)' : 'var(--shadow-md)'};">
                 <!-- Background Image (optimized loading) -->
                 <img src="/public/backgrounds/${bg.filename}"
-                     loading="lazy"
+                     loading="eager"
                      decoding="async"
                      style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; will-change: opacity;"
                      onload="this.style.opacity='1'">
@@ -1520,7 +1534,7 @@ async function createBackgroundScreen() {
                 if (state.isGenerating) {
                   const currentPrompt = state.aiPrompts[state.generatingForPhotoIndex] || 'your background';
                   return `
-                    <div style="width: 100%; height: 100%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
+                    <div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
                       <div style="font-size: 64px; margin-bottom: 20px; animation: pulse 2s ease-in-out infinite;">✨</div>
                       <div style="font-size: 24px; font-weight: bold; color: white; margin-bottom: 16px;">Generating Your AI Background...</div>
                       <div style="font-size: 16px; color: rgba(255,255,255,0.9); margin-bottom: 24px; max-width: 400px; line-height: 1.5;">
@@ -1551,17 +1565,22 @@ async function createBackgroundScreen() {
                   if (aiImage && aiImage.base64) {
                   // Show generated image (buttons are now at the bottom, not in preview)
                   return `
-                    <div style="width: 100%; height: 100%; position: relative; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-lg);">
+                    <div style="width: 100%; height: 100%; position: relative; border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--shadow-lg);">
                       <img src="${aiImage.base64}" style="width: 100%; height: 100%; object-fit: cover;" alt="Generated background">
                       <div style="position: absolute; top: 12px; right: 12px; background: rgba(0,0,0,0.7); color: white; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600;">
                         ✨ AI Generated
                       </div>
+                      ${aiImage.demoMode ? `
+                      <div style="position: absolute; bottom: 12px; left: 12px; background: rgba(255,165,0,0.85); color: white; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px;">
+                        DEMO MODE
+                      </div>
+                      ` : ''}
                     </div>
                   `;
                 }
 
                 // No generated image yet - show placeholder
-                return `<div style="width: 100%; height: 100%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
+                return `<div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
                   <div>
                     ${(() => {
                       const hasCustom = state.config?.features?.customBackground;
@@ -1600,12 +1619,12 @@ async function createBackgroundScreen() {
               })() : currentBackgroundId && currentBackgroundId !== 'custom' ? (() => {
                 const selectedBg = backgrounds.find(bg => String(bg.id) === String(currentBackgroundId));
                 return selectedBg ? `
-                  <div style="width: 100%; height: 100%; position: relative; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-lg);">
+                  <div style="width: 100%; height: 100%; position: relative; border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--shadow-lg);">
                     <img src="/public/backgrounds/${selectedBg.filename}" loading="eager" decoding="async" style="width: 100%; height: 100%; object-fit: cover; will-change: auto;">
                   </div>
                 ` : '';
               })() : currentBackgroundId === 'custom' ? `
-                <div style="width: 100%; height: 100%; background: var(--gradient-secondary); border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; box-shadow: var(--shadow-lg);">
+                <div style="width: 100%; height: 100%; background: var(--gradient-secondary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; box-shadow: var(--shadow-lg);">
                   <div>
                     <div style="font-size: 40px; margin-bottom: 8px;">★</div>
                     <div style="font-size: 18px; font-weight: bold; color: white; margin-bottom: 4px;">CUSTOM</div>
@@ -1613,7 +1632,7 @@ async function createBackgroundScreen() {
                   </div>
                 </div>
               ` : `
-                <div style="width: 100%; height: 100%; background: var(--color-gray-100); border-radius: 10px; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--color-border);">
+                <div style="width: 100%; height: 100%; background: var(--color-gray-100); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; border: 2px dashed var(--color-border);">
                   <div style="color: var(--color-gray-400); font-size: 14px; text-align: center;">
                     Select a<br>background
                   </div>
@@ -1736,10 +1755,10 @@ async function createBackgroundScreen() {
 function createPartySizeScreen() {
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Party Size</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; max-height: calc(100vh - 80px - 50px);">
@@ -1809,10 +1828,10 @@ function createDeliveryScreen() {
 
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Delivery Method</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; max-height: calc(100vh - 80px - 50px);">
@@ -1823,10 +1842,10 @@ function createDeliveryScreen() {
           <!-- PRINT OPTION -->
           <button class="delivery-btn" data-method="print"
                   style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'print' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'print' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
+                  background: ${state.deliveryMethod === 'print' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
                   box-shadow: ${state.deliveryMethod === 'print' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
                   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <img src="/public/icons/printed.png" alt="Printer" style="width: 80px; height: 80px; margin-bottom: 24px; filter: ${state.deliveryMethod === 'print' ? 'brightness(0) invert(1)' : 'none'};" />
+            <img src="/public/icons/printed.png" alt="Print delivery" style="width: 80px; height: 80px; margin-bottom: 24px; filter: ${state.deliveryMethod === 'print' ? 'brightness(0) invert(1)' : 'none'};" />
             <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'print' ? 'white' : 'var(--color-gray-900)'};">PRINTED</div>
             <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'print' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
               Professional 4x6 glossy prints ready to take home tonight
@@ -1841,10 +1860,10 @@ function createDeliveryScreen() {
           <!-- EMAIL OPTION -->
           <button class="delivery-btn" data-method="email"
                   style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'email' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'email' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
+                  background: ${state.deliveryMethod === 'email' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
                   box-shadow: ${state.deliveryMethod === 'email' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
                   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <img src="/public/icons/email.png" alt="Email" style="width: 90px; height: 90px; margin-bottom: 20px; filter: ${state.deliveryMethod === 'email' ? 'brightness(0) invert(1)' : 'none'};" />
+            <img src="/public/icons/email.png" alt="Email delivery" style="width: 90px; height: 90px; margin-bottom: 20px; filter: ${state.deliveryMethod === 'email' ? 'brightness(0) invert(1)' : 'none'};" />
             <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'email' ? 'white' : 'var(--color-gray-900)'};">EMAIL</div>
             <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'email' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
               High-resolution digital photos delivered instantly to your inbox. Easy to share!
@@ -1859,14 +1878,14 @@ function createDeliveryScreen() {
           <!-- BOTH OPTION (BEST VALUE) -->
           <button class="delivery-btn" data-method="both"
                   style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'both' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'both' ? 'linear-gradient(135deg, #059669 0%, #047857 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s; position: relative;
+                  background: ${state.deliveryMethod === 'both' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s; position: relative;
                   box-shadow: ${state.deliveryMethod === 'both' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-2xl)' : 'var(--shadow-md)'};
                   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <div style="position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: var(--color-accent); color: white; padding: 6px 16px; border-radius: 20px; font-size: 12px; font-weight: bold; box-shadow: var(--shadow-lg);">⭐ BEST VALUE</div>
+            <div style="position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: var(--color-accent); color: white; padding: 6px 16px; border-radius: var(--radius-lg); font-size: 12px; font-weight: bold; box-shadow: var(--shadow-lg);">⭐ BEST VALUE</div>
             <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 16px;">
-              <img src="/public/icons/printed.png" alt="Printer" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
+              <img src="/public/icons/printed.png" alt="Print and email delivery" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
               <div style="font-size: 24px; font-weight: bold; color: ${state.deliveryMethod === 'both' ? 'white' : 'var(--color-gray-700)'};">+</div>
-              <img src="/public/icons/email.png" alt="Email" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
+              <img src="/public/icons/email.png" alt="Print and email delivery" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
             </div>
             <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'both' ? 'white' : 'var(--color-gray-900)'};">BOTH</div>
             <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'both' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
@@ -1904,10 +1923,10 @@ function createQuantityScreen() {
   if (isPrintSelected) {
     return `
       <div class="screen">
-        <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-          <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+        <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
+          <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
           <div style="font-size: 24px; font-weight: 700;">Print Quantity</div>
-          <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+          <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
         </header>
 
         <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; max-height: calc(100vh - 80px - 50px);">
@@ -1937,7 +1956,7 @@ function createQuantityScreen() {
               return `
                 <button class="quantity-btn" data-quantity="${num}" data-type="print"
                         style="position: relative; height: ${state.photoQuantity > 1 ? '170px' : '140px'}; border-radius: 12px; border: 4px solid ${isSelected ? 'var(--color-success)' : 'var(--color-border)'};
-                        background: ${isSelected ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'white'}; padding: 16px; cursor: pointer; transition: all 0.2s;
+                        background: ${isSelected ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 16px; cursor: pointer; transition: all 0.2s;
                         box-shadow: ${isSelected ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
                         display: flex; flex-direction: column; align-items: center; justify-content: center;">
                   ${isBestValue ? '<div style="position: absolute; top: -8px; left: 50%; transform: translateX(-50%); background: var(--color-accent); color: white; padding: 4px 12px; border-radius: 12px; font-size: 10px; font-weight: bold; box-shadow: var(--shadow-md); white-space: nowrap;">SAVE $' + savings + '</div>' : ''}
@@ -2009,17 +2028,17 @@ function createEmailScreen() {
 
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Email Addresses</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
-      <main style="flex: 1; display: grid; grid-template-columns: 60% 40%; gap: 14px; padding: 12px; overflow: hidden; max-height: calc(100vh - 80px - 80px);">
+      <main style="flex: 1; display: grid; grid-template-columns: 60% 40%; gap: 14px; padding: 12px; overflow-y: auto; max-height: calc(100vh - 80px - 80px);">
         <!-- LEFT: Keyboard & Inputs (KEYBOARD AT BOTTOM) -->
         <div style="display: grid; grid-template-rows: 1fr auto auto; gap: 12px; min-height: 0;">
           <!-- Email Inputs (2-COLUMN LAYOUT) -->
-          <div class="email-list-container" style="overflow-y: auto; padding: 8px; background: var(--color-gray-50); border-radius: 10px; min-height: 200px;">
+          <div class="email-list-container" style="overflow-y: auto; padding: 8px; background: var(--color-gray-50); border-radius: var(--radius-sm); min-height: 200px;">
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
               ${state.emailAddresses.map((emailObj, i) => `
                 <div style="display: flex; gap: 8px; align-items: center;">
@@ -2065,7 +2084,7 @@ function createEmailScreen() {
         <!-- RIGHT: Summary & Continue (FIXED LAYOUT) -->
         <div style="display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; padding-right: 12px;">
           <!-- Summary Card -->
-          <div style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 20px; border-radius: 12px; color: white; box-shadow: var(--shadow-lg);">
+          <div style="background: var(--gradient-primary); padding: 20px; border-radius: 12px; color: white; box-shadow: var(--shadow-lg);">
             <div style="font-size: 22px; font-weight: bold; margin-bottom: 16px;">Order Summary</div>
 
             ${state.deliveryMethod === 'both' && state.printQuantity > 0 ? `
@@ -2099,7 +2118,7 @@ function createEmailScreen() {
           </div>
 
           <!-- Email Count -->
-          <div style="background: var(--color-gray-50); padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="background: var(--color-gray-50); padding: 16px; border-radius: var(--radius-sm); text-align: center;">
             <div style="font-size: 14px; color: var(--color-gray-600); margin-bottom: 4px;">Email Addresses</div>
             <div style="font-size: 36px; font-weight: bold; color: var(--color-primary);">${state.emailAddresses.length}</div>
             <div style="font-size: 12px; color: var(--color-gray-500);">of ${maxEmails} maximum</div>
@@ -2126,10 +2145,10 @@ function createEmailScreen() {
 function createNameScreen() {
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Your Name</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; padding: 16px; max-height: calc(100vh - 80px - 80px); overflow: hidden;">
@@ -2191,10 +2210,10 @@ function createReviewScreen() {
 
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Review Order</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: grid; grid-template-columns: 1fr 400px; gap: 16px; padding: 16px; max-height: calc(100vh - 80px - 50px);">
@@ -2390,10 +2409,10 @@ function createPaymentScreen() {
 
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Payment Method</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 50px);">
@@ -2449,10 +2468,10 @@ function createPaymentScreen() {
 function createPhotoScreen() {
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 140px; font-size: 20px; padding: 12px 20px; font-weight: 600;">← Back</button>
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
+        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
         <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Customer ID Photo</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 80px);">
@@ -2462,10 +2481,10 @@ function createPhotoScreen() {
         </div>
 
         <!-- Camera Preview -->
-        <div style="position: relative; width: 100%; max-width: 900px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-2xl); margin-bottom: 16px;">
+        <div style="position: relative; width: 100%; max-width: 900px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-2xl); margin-bottom: 16px;">
           <video id="webcamVideo" autoplay playsinline style="width: 100%; height: 100%; object-fit: cover; display: block;"></video>
           <canvas id="photoCanvas" style="display: none;"></canvas>
-          <div id="webcamPlaceholder" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);">
+          <div id="webcamPlaceholder" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--gradient-primary);">
             <div class="icon-camera" style="color: white; transform: scale(3); margin-bottom: 24px; animation: pulse 2s infinite;"></div>
             <div style="font-size: 20px; color: white; font-weight: 600;">Initializing camera...</div>
           </div>
@@ -2489,10 +2508,10 @@ function createPhotoScreen() {
 function createPhotoConfirmScreen() {
   return `
     <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: rgba(0,0,0,0.02); border-bottom: 1px solid var(--color-border); min-height: 50px; max-height: 50px;">
+      <header style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 50px; max-height: 50px;">
         <div style="min-width: 80px;"></div>
         <div style="font-size: 16px; font-weight: 600;">Review Photo</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 180px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
+        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
       </header>
 
       <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 50px); gap: 20px;">
@@ -2502,7 +2521,7 @@ function createPhotoConfirmScreen() {
         </div>
 
         <!-- Photo Preview -->
-        <div style="position: relative; width: 100%; max-width: 600px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: 20px; overflow: hidden; box-shadow: var(--shadow-2xl);">
+        <div style="position: relative; width: 100%; max-width: 600px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-2xl);">
           <img src="${state.customerPhoto}" alt="Captured Photo" style="width: 100%; height: 100%; object-fit: cover; display: block;">
         </div>
 
@@ -3408,7 +3427,7 @@ function attachEventListeners() {
 
         if (e.target.value.trim()) {
           previewArea.innerHTML = `
-            <div style="width: 100%; height: 100%; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 10px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
+            <div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
               <div>
                 <div style="font-size: 48px; margin-bottom: 16px;">${icon}</div>
                 <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">${title}</div>
@@ -3739,7 +3758,7 @@ function attachEventListeners() {
         otherBtn.style.border = isSelected ? '4px solid var(--color-success)' : '4px solid var(--color-border)';
 
         // Update background
-        otherBtn.style.background = isSelected ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' : 'white';
+        otherBtn.style.background = isSelected ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white';
 
         // Update box-shadow
         otherBtn.style.boxShadow = isSelected ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)';
@@ -4383,7 +4402,7 @@ function showInactivityWarning() {
         text-shadow: 0 4px 20px rgba(221, 0, 0, 0.3);
       ">${countdown}</div>
       <button id="continueSessionBtn" style="
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%);
         color: white;
         border: none;
         padding: 20px 60px;
@@ -4515,6 +4534,11 @@ async function init() {
  * Allows operator to update settings without restarting kiosk
  */
 function setupConfigPolling() {
+  // Skip polling in demo mode to avoid repeated failed requests
+  if (typeof _serverAvailable !== 'undefined' && _serverAvailable === false) {
+    console.log('[DEMO] Config polling disabled in demo mode');
+    return;
+  }
   setInterval(async () => {
     try {
       const newConfig = await loadConfig();
@@ -4544,7 +4568,7 @@ function showConfigUpdateToast() {
     position: fixed;
     top: 20px;
     right: 20px;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: var(--gradient-primary);
     color: white;
     padding: 16px 24px;
     border-radius: 8px;

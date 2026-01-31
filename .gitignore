@@ -58,10 +58,10 @@ import-backgrounds-to-db.js
 
 # Old/Backup Files
 public/ogconfig.txt
-operator/settings.html
-operator/settings.js
 *.backup
 *.backup-*
+*-DESKTOP-*
+nul
 
 # AI Generated test images in backgrounds folder
 public/backgrounds/ai-generated/
