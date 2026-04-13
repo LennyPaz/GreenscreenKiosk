@@ -53,31 +53,11 @@ function isServerAvailable() {
 }
 
 // ============================================
-// DEMO MODE BANNER
+// DEMO MODE BANNER (disabled)
 // ============================================
 
 function showDemoModeBanner() {
-  if (document.getElementById('demo-mode-banner')) return;
-
-  const banner = document.createElement('div');
-  banner.id = 'demo-mode-banner';
-  banner.style.cssText = `
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-    color: white;
-    text-align: center;
-    padding: 8px 16px;
-    font-size: 14px;
-    font-weight: 700;
-    z-index: 99999;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-    letter-spacing: 1px;
-  `;
-  banner.textContent = 'DEMO MODE \u2014 Running with sample data';
-  document.body.prepend(banner);
+  // Banner removed — not needed for demos
 }
 
 // ============================================

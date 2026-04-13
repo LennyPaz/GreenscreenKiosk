@@ -2283,10 +2283,10 @@ function updateConnectionStatus(status) {
 
   dot.className = 'status-dot';
 
-  // If in demo mode, always show demo status
+  // If server unavailable, show offline status
   if (typeof _serverAvailable !== 'undefined' && _serverAvailable === false) {
     dot.style.background = '#f59e0b';
-    text.textContent = 'Demo Mode';
+    text.textContent = 'Offline';
     return;
   }
 

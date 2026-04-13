@@ -1570,11 +1570,6 @@ async function createBackgroundScreen() {
                       <div style="position: absolute; top: 12px; right: 12px; background: rgba(0,0,0,0.7); color: white; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600;">
                         ✨ AI Generated
                       </div>
-                      ${aiImage.demoMode ? `
-                      <div style="position: absolute; bottom: 12px; left: 12px; background: rgba(255,165,0,0.85); color: white; padding: 6px 10px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.5px;">
-                        DEMO MODE
-                      </div>
-                      ` : ''}
                     </div>
                   `;
                 }
