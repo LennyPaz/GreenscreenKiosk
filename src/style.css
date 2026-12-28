@@ -1214,6 +1214,11 @@ h1:focus-visible {
   opacity: 0.55;
 }
 
+/* Which part of a tall picture shows in a lower box. The squares take their colors from the same part. */
+.background-preview {
+  --picture-from: 0.32;
+}
+
 /* A canvas of flickering squares, until the picture comes out of them */
 .painting {
   position: relative;
@@ -1306,38 +1311,13 @@ h1:focus-visible {
 
 .painting .background-preview__photo,
 .ai-picture .background-preview__photo {
-  object-position: 50% 60%; /* Keeps the ground people stand on */
+  object-position: 50% calc(var(--picture-from) * 100%);
 }
 
 .ai-picture {
   position: relative;
-  container-type: size;
   height: 100%;
   margin: 0;
-}
-
-.ai-picture__people {
-  position: absolute;
-  bottom: 4%;
-  left: 50%;
-  width: auto;
-  max-width: 92%;
-  height: 56%;
-  object-fit: contain;
-  object-position: 50% 100%;
-  transform: translateX(-50%);
-  animation: step-in 0.5s ease-out 0.15s both;
-}
-
-/* A wide box shows less of the picture, so they stand closer */
-@container (min-aspect-ratio: 3 / 2) {
-  .ai-picture__people {
-    height: 80%;
-  }
-}
-
-@keyframes step-in {
-  from { opacity: 0; transform: translate(-50%, 1.5rem); }
 }
 
 .ai-picture__label {

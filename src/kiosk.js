@@ -9,7 +9,6 @@
 const MAX_EMAILS = 8;
 const MAX_PRINTS = 8;
 const EXAMPLE_PHOTO = './public/icons/example-photo.svg';
-const EXAMPLE_GROUP = './public/icons/example-group.webp';
 
 // Something to start from on the screen where AI makes the background. The demo has a picture for each of them.
 const AI_IDEAS = [
@@ -1022,7 +1021,6 @@ function createCustomPreview(photoIndex) {
     return `
       <figure class="ai-picture">
         <img class="background-preview__photo" src="${escapeHtml(picture.base64)}" alt="Picture made by AI: ${escapeHtml(picture.shows || prompt)}">
-        <img class="ai-picture__people" src="${EXAMPLE_GROUP}" alt="Three cartoon friends stand in front of it, where you would be">
         <figcaption class="ai-picture__label">${picture.shows && picture.shows !== prompt ? `The closest picture in this demo: ${escapeHtml(picture.shows)}` : 'Made by AI'}</figcaption>
       </figure>
     `;
@@ -1077,7 +1075,8 @@ async function revealPicture(source) {
     const box = painting.getBoundingClientRect();
     const scale = Math.max(box.width / picture.naturalWidth, box.height / picture.naturalHeight);
     const [width, height] = [box.width / scale, box.height / scale];
-    small.getContext('2d').drawImage(picture, (picture.naturalWidth - width) / 2, (picture.naturalHeight - height) * 0.6, width, height, 0, 0, small.width, small.height);
+    const from = parseFloat(getComputedStyle(painting).getPropertyValue('--picture-from'));
+    small.getContext('2d').drawImage(picture, (picture.naturalWidth - width) / 2, (picture.naturalHeight - height) * from, width, height, 0, 0, small.width, small.height);
     const context = dots.getContext('2d');
     context.drawImage(small, 0, 0, columns, rows);
     const colors = context.getImageData(0, 0, columns, rows).data;
@@ -1104,7 +1103,6 @@ async function generateAIBackground() {
   const stillHere = () => state.aiGeneratedImages === pictures; // "Start over" empties the list
   state.isGenerating = true;
   state.aiError = '';
-  new Image().src = EXAMPLE_GROUP; // Ready when the picture is
   await render();
 
   let picture = null, problem = '';
