@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>Order Status - Greenscreen Kiosk</title>
+  <title>Example order status - Greenscreen Kiosk</title>
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <style>
     * {
       margin: 0;
@@ -32,7 +33,7 @@
     /* Header */
     .header {
       background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      padding: 24px 20px;
+      padding: 24px 20px 40px;
       text-align: center;
       color: white;
     }
@@ -64,7 +65,6 @@
 
     .order-number-label {
       font-size: 12px;
-      text-transform: uppercase;
       font-weight: 700;
       color: #6b7280;
       letter-spacing: 1px;
@@ -72,7 +72,7 @@
     }
 
     .order-number-value {
-      font-size: 32px;
+      font-size: clamp(20px, 6vw, 32px);
       font-weight: 900;
       background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
       -webkit-background-clip: text;
@@ -246,7 +246,7 @@
     }
 
     .timeline-item.pending .timeline-title {
-      color: #9ca3af;
+      color: #6b7280;
     }
 
     /* Total */
@@ -270,7 +270,6 @@
       opacity: 0.95;
       margin-bottom: 8px;
       font-weight: 600;
-      text-transform: uppercase;
       letter-spacing: 1px;
     }
 
@@ -314,6 +313,7 @@
       cursor: pointer;
       transition: all 0.2s;
       margin-top: 16px;
+      text-decoration: none;
     }
 
     .refresh-btn:active {
@@ -328,7 +328,6 @@
       border-radius: 20px;
       font-size: 12px;
       font-weight: 700;
-      text-transform: uppercase;
       letter-spacing: 0.5px;
     }
 
@@ -399,6 +398,13 @@
       color: #6b7280;
       line-height: 1.5;
     }
+
+    @media (prefers-reduced-motion: reduce) {
+      .container > *,
+      .status-icon {
+        animation: none;
+      }
+    }
   </style>
 </head>
 <body>
@@ -406,119 +412,119 @@
     <!-- Header -->
     <div class="header">
       <h1>Green Screen Photos</h1>
-      <p>Order Status Tracking</p>
+      <p>An example of a status page. There is no real order behind it.</p>
     </div>
 
     <!-- Order Number Card -->
     <div class="order-number">
-      <div class="order-number-label">Your Order Number</div>
-      <div class="order-number-value">GS-103025-A042</div>
+      <div class="order-number-label">Order number</div>
+      <div class="order-number-value">GS-20251030-A4K2</div>
     </div>
 
     <!-- Status Section -->
     <div class="status-section">
       <div class="status-card">
-        <div class="status-icon">📸</div>
-        <div class="status-title">Photo Taken!</div>
-        <div class="status-description">Your photos are being processed and will be ready shortly</div>
+        <svg class="status-icon" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        <div class="status-title">Photo taken</div>
+        <div class="status-description">Next come the prints and the email</div>
       </div>
 
       <!-- Order Details -->
       <div class="order-details">
-        <h3>📋 Order Details</h3>
+        <h3>Order details</h3>
 
         <div class="detail-row">
-          <span class="detail-label">Customer Name</span>
-          <span class="detail-value">John Smith</span>
+          <span class="detail-label">Name</span>
+          <span class="detail-value">Alex</span>
         </div>
 
         <div class="detail-row">
-          <span class="detail-label">Party Size</span>
+          <span class="detail-label">Party size</span>
           <span class="detail-value">2 people</span>
         </div>
 
         <div class="detail-row">
           <span class="detail-label">Background</span>
-          <span class="detail-value">Beach Sunset</span>
+          <span class="detail-value">Tropical Beach Sunrise</span>
         </div>
 
         <div class="detail-row">
           <span class="detail-label">Photos</span>
-          <span class="detail-value">4 prints</span>
+          <span class="detail-value">1 photo, 4 prints</span>
         </div>
 
         <div class="detail-row">
           <span class="detail-label">Delivery</span>
           <span class="detail-value">
-            <span class="badge badge-info">📧 Email + 🖨️ Print</span>
+            <span class="badge badge-info">Printed and email</span>
           </span>
         </div>
 
         <div class="detail-row">
           <span class="detail-label">Payment</span>
           <span class="detail-value">
-            <span class="badge badge-success">✓ Paid - Credit Card</span>
+            <span class="badge badge-success">Paid by credit card</span>
           </span>
         </div>
       </div>
 
       <!-- Delivery Instructions -->
       <div class="delivery-info">
-        <div class="delivery-info-title">🖨️ Print Pickup</div>
+        <div class="delivery-info-title">Print pickup</div>
         <div class="delivery-info-text">
-          Your prints will be ready at the end of today's event. We will notify you when they are ready for pickup.
+          Your prints will be ready at the end of the event.
         </div>
       </div>
 
       <div class="delivery-info">
-        <div class="delivery-info-title">📧 Email Delivery</div>
+        <div class="delivery-info-title">Email delivery</div>
         <div class="delivery-info-text">
-          Digital copies will be sent to <strong>john.smith@email.com</strong> within 2 days.
+          The photos will be sent to <strong>alex@example.com</strong> within 2 days.
         </div>
       </div>
     </div>
 
     <!-- Timeline -->
     <div class="timeline">
-      <h3>⏱️ Order Timeline</h3>
+      <h3>What happened so far</h3>
 
       <div class="timeline-item">
         <div class="timeline-dot completed">✓</div>
         <div class="timeline-content">
-          <div class="timeline-title">Order Placed</div>
-          <div class="timeline-time">Today at 2:45 PM</div>
+          <div class="timeline-title">Order placed</div>
+          <div class="timeline-time">2:45 PM</div>
         </div>
       </div>
 
       <div class="timeline-item">
         <div class="timeline-dot completed">✓</div>
         <div class="timeline-content">
-          <div class="timeline-title">Payment Confirmed</div>
-          <div class="timeline-time">Today at 2:46 PM</div>
+          <div class="timeline-title">Payment confirmed</div>
+          <div class="timeline-time">2:46 PM</div>
         </div>
       </div>
 
       <div class="timeline-item">
         <div class="timeline-dot completed">✓</div>
         <div class="timeline-content">
-          <div class="timeline-title">Photo Taken</div>
-          <div class="timeline-time">Today at 2:48 PM</div>
+          <div class="timeline-title">Photo taken</div>
+          <div class="timeline-time">2:48 PM</div>
         </div>
       </div>
 
       <div class="timeline-item pending">
         <div class="timeline-dot pending">○</div>
         <div class="timeline-content">
-          <div class="timeline-title">Prints Ready</div>
-          <div class="timeline-time">Estimated: 2:55 PM</div>
+          <div class="timeline-title">Prints ready</div>
+          <div class="timeline-time">At the end of the event</div>
         </div>
       </div>
 
       <div class="timeline-item pending">
         <div class="timeline-dot pending">○</div>
         <div class="timeline-content">
-          <div class="timeline-title">Email Sent</div>
-          <div class="timeline-time">Estimated: 3:00 PM</div>
+          <div class="timeline-title">Email sent</div>
+          <div class="timeline-time">Within 2 days</div>
         </div>
       </div>
     </div>
@@ -526,70 +532,20 @@
     <!-- Total -->
     <div class="total-section">
       <div class="total-card">
-        <div class="total-label">Total Paid</div>
-        <div class="total-amount">$24.00</div>
+        <div class="total-label">Total</div>
+        <div class="total-amount">$35.00</div>
       </div>
     </div>
 
     <!-- Footer -->
     <div class="footer">
       <p class="footer-text">
-        Need help? Contact the event staff or show them this order number.
+        4 prints for $25.00 and one email address for $10.00.
       </p>
 
-      <button class="refresh-btn" onclick="location.reload()">
-        🔄 Refresh Status
-      </button>
-
-      <p class="footer-logo" style="margin-top: 24px;">
-        Greenscreen Kiosk v1.0<br>
-        <span style="font-size: 11px; color: #d1d5db;">Professional Photo Experience</span>
-      </p>
+      <a class="refresh-btn" href="../index.html">Go to the kiosk demo</a>
     </div>
   </div>
 
-  <script>
-    // Auto-refresh every 30 seconds
-    let autoRefreshEnabled = true;
-
-    function startAutoRefresh() {
-      if (autoRefreshEnabled) {
-        setTimeout(() => {
-          console.log('Auto-refreshing status...');
-          // In a real implementation, this would fetch updated status from the server
-          // location.reload();
-        }, 30000);
-      }
-    }
-
-    // Disable auto-refresh if user manually refreshes
-    document.querySelector('.refresh-btn').addEventListener('click', () => {
-      autoRefreshEnabled = false;
-    });
-
-    // Start auto-refresh on page load
-    // startAutoRefresh();
-
-    // Add pull-to-refresh feeling with visual feedback
-    let startY = 0;
-    document.addEventListener('touchstart', (e) => {
-      startY = e.touches[0].pageY;
-    });
-
-    document.addEventListener('touchmove', (e) => {
-      const currentY = e.touches[0].pageY;
-      const distance = currentY - startY;
-
-      if (distance > 100 && window.scrollY === 0) {
-        // User pulled down significantly at top of page
-        document.querySelector('.header').style.transform = `translateY(${Math.min(distance - 100, 20)}px)`;
-      }
-    });
-
-    document.addEventListener('touchend', () => {
-      document.querySelector('.header').style.transform = 'translateY(0)';
-      document.querySelector('.header').style.transition = 'transform 0.3s ease-out';
-    });
-  </script>
 </body>
 </html>

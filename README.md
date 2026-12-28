@@ -1,150 +1,69 @@
-# Greenscreen Kiosk System
+# Greenscreen Kiosk
 
-A professional, touch-friendly kiosk interface for greenscreen photo operations with an operator dashboard for transaction management.
+A photo booth kiosk that asks one thing at a time.
 
-## Quick Start
+This was a group project for a user experience class in fall 2025. The old kiosk of a green screen photo booth asked for pictures, prints, emails and payment on one crowded screen. In this version every question has its own screen. Lenny Paz led the project and built the demo.
 
-### First Time Setup
+## Try it
 
-1. **Install Node.js** (if not already installed): https://nodejs.org/
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+Open https://lennypaz.github.io/GreenscreenKiosk/ on a phone or a computer. An order takes about a minute.
 
-### Running the System
+The online version is a demo without a server:
 
-**Option 1: Full System (Recommended)**
+- Nothing is charged or sent. The payment is pretend.
+- Names, email addresses and pictures stay in the page's memory. They are gone after the order or when you close the page.
+- The ID photo is a drawing. You can use your own camera if you want to, and that picture stays on your device.
+- "Your own idea, made by AI" shows how a background from the customer's own idea would work. No AI is connected to the demo. It has a picture for each of six ideas, and OpenAI's image model made those ahead of time.
+- If nobody touches the page for 90 seconds, it asks if you are still there and then clears the order.
+
+You can also download the folder and open `index.html`. That is the same demo.
+
+## Run it with the server
+
+With the server, orders are saved and show up in the operator dashboard. You need [Node.js](https://nodejs.org/).
+
 ```bash
+npm install
 npm start
 ```
-This starts the Node.js server which serves:
-- Kiosk interface: `http://localhost:5000`
-- Operator dashboard: `http://localhost:5000/operator`
-- API endpoints: `http://localhost:5000/api`
 
-**Option 2: Development Mode with Auto-Reload**
+- Kiosk: http://localhost:5000
+- Operator dashboard: http://localhost:5000/operator
+
+The server creates its database in `data/transactions.db` when it starts for the first time.
+
+This is a class prototype. It doesn't send emails, take payments or print photos. The PIN of the dashboard is checked in the browser only, so it doesn't protect real customer data.
+
+### Backgrounds made by AI
+
+Start the server with an OpenAI key and switch on "Enable AI Custom Backgrounds" on the settings page:
+
 ```bash
-npm run dev
-```
-Server automatically restarts when you make changes to files.
-
-**Option 3: Kiosk Only (No Database)**
-```bash
-# Using Python
-python -m http.server 8000
-
-# Using Node.js
-npx serve .
-```
-Then open `http://localhost:8000/start-here.html` (transactions won't be saved)
-
-## Project Structure
-
-```
-Greenscreen Sprint/
-├── index.html              # Main entry point (kiosk)
-├── src/
-│   ├── kiosk.js            # All JavaScript (single file)
-│   └── style.css           # All CSS (consolidated)
-├── public/
-│   ├── config.txt          # Configuration (operator editable)
-│   └── backgrounds/        # Background images
-├── server/                 # Backend (Node.js + Express)
-│   ├── server.js           # Main server file
-│   ├── database.js         # SQLite operations
-│   └── routes/             # API route handlers
-├── operator/               # Operator dashboard (frontend)
-│   ├── index.html          # Dashboard UI
-│   ├── dashboard.js        # Dashboard logic
-│   └── dashboard.css       # Dashboard styles
-├── data/                   # Local data storage
-│   ├── transactions.db     # SQLite database (created on first run)
-│   └── images/
-│       └── customer_photos/ # Customer ID photos
-├── package.json            # Node.js dependencies
-├── README.md               # This file
+OPENAI_API_KEY=your-key npm start
 ```
 
-## Configuration
+OpenAI charges for every picture. This part hasn't been tried with a real key yet.
 
-Edit `public/config.txt` to customize:
-- Station settings and branding
-- Pricing for prints and emails
-- Enable/disable payment methods
-- Feature toggles
+## The operator dashboard
 
-Format:
+The dashboard lists the orders and shows the next open step of each one: payment, photo, emails, prints, pickup. On the settings page the operator changes prices, payment methods and backgrounds.
+
+Without the server the dashboard opens with made-up orders. Orders from the online kiosk don't show up there.
+
+## Files
+
 ```
-[INFO]
-STN=0              # Station number
-THM=Event Name     # Theme/branding
-BP=10.00           # Base price
-PF=1               # Prints feature (1=enabled, 0=disabled)
-EF=1               # Email feature (1=enabled, 0=disabled)
+index.html                       The page of the kiosk
+src/kiosk.js                     All steps of an order
+src/mock-data.js                 Sample settings for the demo
+src/style.css                    The look, for kiosk screens, laptops, tablets and phones
+public/backgrounds/              The 28 background photos
+public/backgrounds/small/        Small versions for the list
+public/backgrounds/ai/           The six pictures the demo has instead of an AI
+public/order-status.html         Example of a status page, the QR code on the receipt opens it
+public/config.txt                Settings the server reads when it starts for the first time
+operator/                        Dashboard and settings page
+server/                          Server and database (Node.js, Express, SQLite)
 ```
 
-## Design System
-
-- **Touch-first**: Minimum 80px touch targets
-- **8px grid system**: Consistent spacing throughout
-- **Kiosk-sized typography**: 24px body text minimum
-- **BEM CSS methodology**: `.block__element--modifier`
-- **Vanilla JavaScript**: No frameworks or build tools
-
-## Features
-
-- 📸 Multi-photo orders (1-8 photos per order)
-- 🎨 Custom background selection (different per photo)
-- 🤖 AI background generation (powered by DALL-E 3)
-- 💳 Multiple payment methods
-- 📧 Email delivery support
-- 🖨️ Print queue management
-- 👨‍💼 Operator dashboard for order management
-- 🧾 Receipt generation (works offline!)
-- Config-driven pricing and features
-- Touch-optimized interface
-- Progress tracking
-- State management with localStorage
-- Customer number generation
-- Modular screen flow
-
-## 🚀 For GitHub Testers
-
-### What Works Out of the Box:
-✅ **Entire kiosk workflow** - All screens and UI work immediately
-✅ **Background selection** - Pre-loaded backgrounds ready to use
-✅ **Operator dashboard** - Opens and fully functional
-✅ **Receipt display** - Works even offline (uses session data only)
-✅ **Settings configuration** - Save pricing, features, payment methods
-
-### What Requires Configuration:
-❌ **AI Background Generation** - Requires your own OpenAI API key:
-   1. Sign up at https://platform.openai.com/api-keys
-   2. Open http://localhost:5000/operator
-   3. Go to Settings → Enable "AI Custom" → Paste API key
-   4. Note: Requires OpenAI account with billing enabled
-
-### What You Won't See:
-- **Transaction history** - Database is excluded from git (privacy/security)
-- **Customer photos** - All customer data excluded from repo
-- **AI generated backgrounds** - User-specific, not included
-
-### Testing Tips:
-- The database auto-creates on first run with default settings
-- Try different photo quantities (1-8 photos)
-- Test with/without "same background" checkbox
-- Operator panel will be empty (no transactions yet)
-- Add your own backgrounds to `public/backgrounds/`
-
-## For Developers
-
-- Architecture details
-- Design requirements and heuristics
-- CSS best practices
-- Implementation guidelines
-- Rubric alignment
-
----
-
-Built for UX class project following Nielsen's 10 Usability Heuristics and CSS best practices.
+The kiosk is plain HTML, CSS and JavaScript without a build step.

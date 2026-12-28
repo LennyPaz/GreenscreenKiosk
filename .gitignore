@@ -38,6 +38,8 @@ desktop.ini
 *~
 
 # Development & Class Files (not needed for functionality)
+.*/
+!.github/
 md files/
 Old Design Images/
 Project Instructions.txt

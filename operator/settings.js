@@ -3,7 +3,7 @@
  * Handles all settings management functionality
  */
 
-const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = '../api';
 
 let currentSettings = null;
 let themes = [];
@@ -13,9 +13,13 @@ let currentThemeId = null; // For background management
 // INITIALIZATION
 // ============================================
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  // The online demo has only sample settings, so it needs no PIN
+  const isDemo = !(await isServerAvailable());
+  if (isDemo) showDemoModeBanner();
+
   // Check authentication
-  if (!sessionStorage.getItem('operatorAuthenticated')) {
+  if (!isDemo && !sessionStorage.getItem('operatorAuthenticated')) {
     window.location.href = 'login.html';
     return;
   }
@@ -198,7 +202,7 @@ async function saveSettings() {
     const data = await response.json();
 
     if (data.success) {
-      showToast('Settings saved successfully! Kiosk will use new settings on next refresh.', 'success');
+      showToast(await isServerAvailable() ? 'Settings saved. The kiosk uses them within 30 seconds.' : 'Demo: saved until you leave this page', 'success');
       currentSettings = settings;
     } else {
       showToast('Failed to save settings', 'error');
@@ -375,7 +379,7 @@ function renderBackgrounds(backgrounds) {
     return `
       <div style="display: flex; flex-direction: column; gap: 8px;">
         <div class="background-item">
-          <img src="/public/backgrounds/${bg.filename}" alt="${bg.display_name || bg.filename}">
+          <img src="../public/backgrounds/${bg.filename}" alt="${bg.display_name || bg.filename}">
           <button class="delete-btn" onclick="deleteBackground(${bg.id}, '${bg.filename}')">✕</button>
         </div>
         <div style="font-size: 12px; color: var(--color-gray-700); word-break: break-word; display: flex; align-items: center; gap: 6px;">
@@ -429,7 +433,7 @@ async function handleFile(file) {
         displayNameInput.value = '';
         loadBackgrounds(currentThemeId);
       } else {
-        showToast('Failed to upload background', 'error');
+        showToast(data.error || 'Failed to upload background', 'error');
       }
     } catch (error) {
       console.error('Error uploading background:', error);
@@ -560,18 +564,18 @@ THM=${settings.theme_name || 'Green Screen Photos'}
 BP=${settings.base_price || 10.00}
 DU=0
 OP=1
-PF=${settings.print_enabled || 1}
+PF=${settings.print_enabled ?? 1}
 MP=1
 OE=1
-EF=${settings.email_enabled || 1}
+EF=${settings.email_enabled ?? 1}
 EV=${settings.event_name || 'Special Event'}
-CC=${settings.credit_card_enabled || 1}
-DC=${settings.debit_card_enabled || 1}
+CC=${settings.credit_card_enabled ?? 1}
+DC=${settings.debit_card_enabled ?? 1}
 CK=${settings.cash_enabled || 0}
 CUS=${settings.custom_background_enabled || 0}
 AIC=${settings.ai_custom_enabled || 0}
 MTP=${settings.multi_print_enabled !== undefined ? settings.multi_print_enabled : 1}
-WEC=${settings.webcam_enabled || 1}
+WEC=${settings.webcam_enabled ?? 1}
 P2P=${settings.price_2_prints || 15.00}
 P3P=${settings.price_3_prints || 20.00}
 P4P=${settings.price_4_prints || 25.00}

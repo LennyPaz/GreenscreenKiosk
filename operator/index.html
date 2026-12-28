@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Operator Dashboard - Greenscreen Kiosk</title>
+  <link rel="icon" href="../public/icons/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
@@ -103,7 +104,7 @@
             <label class="filter-label">Status:</label>
             <select id="statusFilter" class="filter-select">
               <option value="all">All Orders</option>
-              <option value="pending">Pending Pickup</option>
+              <option value="pending">Pending</option>
               <option value="completed">Completed</option>
               <option value="unpaid">Unpaid</option>
             </select>
@@ -310,7 +311,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <!-- Chart.js for analytics -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
   <!-- Mock data for offline/demo mode -->
   <script src="mock-data-operator.js"></script>
   <script src="dashboard.js"></script>

@@ -1,50 +1,71 @@
 /**
  * GREENSCREEN KIOSK - Single File Version
- * No modules, no build tools, just works!
+ * No modules and no build tools.
  */
 
 // ============================================
 // GLOBAL STATE
 // ============================================
+const MAX_EMAILS = 8;
+const MAX_PRINTS = 8;
+const EXAMPLE_PHOTO = './public/icons/example-photo.svg';
+const EXAMPLE_GROUP = './public/icons/example-group.webp';
+
+// Something to start from on the screen where AI makes the background. The demo has a picture for each of them.
+const AI_IDEAS = [
+  'A castle above the clouds',
+  'A city under the sea',
+  'A valley with dinosaurs',
+  'Mars at sunset',
+  'A street made of candy',
+  'A snowy village at night'
+];
+
+/**
+ * Everything that belongs to one order. "Start over", the idle screen and a finished order all go back to this,
+ * so nothing a customer typed or photographed is left for the next one.
+ */
+function newOrder() {
+  return {
+    visitedSteps: [],                // Steps opened so far, they can be pressed in the progress bar
+    editing: false,                  // Came here with an "Edit" button on the review screen
+    reviewedOnce: false,             // Pressed "Looks good" on the review screen
+    photoQuantity: 1,                // How many photos to take (1-8)
+    useSameBackground: false,        // One background for all photos, or one per photo
+    currentPhotoIndex: 0,            // Which photo is being set up (0-based)
+    selectedBackgrounds: [],         // {id, name, prompt} per photo, only the first one with useSameBackground
+    backgroundCategory: null,        // Open tab on the background screen
+    aiCustomSelected: false,         // Is the tab for an own background open?
+    customMode: 'manual',            // 'manual' | 'ai' - who makes the custom background
+    aiPrompts: [],                   // Typed descriptions, one per photo
+    aiGeneratedImages: [],           // Pictures made by AI, one per photo
+    aiError: '',                     // Why the last image could not be made
+    isGenerating: false,             // Is an image being made right now?
+    partySize: 1,                    // 11 stands for "more than 10"
+    deliveryMethod: null,            // 'print' | 'email' | 'both'
+    printQuantity: 0,                // Prints of each photo
+    emailAddresses: [],              // {id, value} per input field
+    marketingOptIn: false,
+    customerName: '',
+    useCamera: false,                // Demo only: the visitor chose the camera instead of the drawing
+    customerPhoto: null,             // Picture as a data URL, kept in memory only
+    paymentMethod: null,
+    customerNumber: null,
+    focusedInputId: null             // Where the on-screen keyboard types
+  };
+}
+
 const state = {
-  currentScreen: 'attract',        // Start with attract loop
-  currentStep: 0,
-  totalSteps: 11,                  // FIXED: Actual workflow steps
-  screenHistory: [],               // M2: Navigation history stack for back button
-  visitedSteps: [],                // Track which steps have been visited for navigation
-  customerName: '',
-  partySize: 1,
-  photoQuantity: 1,                // NEW: How many photos to take (1-8)
-  useSameBackground: false,        // NEW: Checkbox - use same background for all photos (DEFAULT: false)
-  currentPhotoIndex: 0,            // NEW: Which photo is being configured/taken (0-based)
-  selectedBackground: null,        // Will become array if useSameBackground=false
-  selectedBackgrounds: [],         // NEW: Array of {id, name, category} per photo
-  backgroundName: '',              // Name of selected background
-  backgroundCategory: 'Nature',    // Current background category tab
-  aiCustomSelected: false,         // NEW: Is AI Custom tab active?
-  customMode: 'manual',            // NEW: 'manual' | 'ai' - which custom mode user selected
-  aiPrompts: [],                   // NEW: Array of AI prompts (one per photo)
-  currentAiPrompt: '',             // NEW: Current prompt being edited
-  aiGeneratedImages: [],           // NEW: Array of generated images (future use)
-  isGenerating: false,             // NEW: Is AI currently generating?
-  generatingForPhotoIndex: null,   // NEW: Which photo index is currently generating
-  deliveryMethod: null,            // 'print' | 'email' | 'both'
-  printQuantity: 0,
-  emailAddresses: [],              // SIMPLIFIED: Array of email strings (no quantity concept)
-  paymentMethod: null,
-  customerPhoto: null,             // Will become array if multiple photos
-  capturedPhotos: [],              // NEW: Array of captured photo data
-  photoCaptured: false,            // NEW: Track if photo was captured (for confirmation)
-  customerNumber: null,
-  totalPrice: 0,                   // Calculated total
-  reviewedOnce: false,             // Track if they saw review
+  currentScreen: 'attract',          // Start with attract loop
+  isDemo: true,                      // No kiosk server behind this page
   config: null,
-  idleTimer: null,                 // For attract loop timeout
-  welcomeTimer: null,              // For welcome screen timeout
-  focusedInputId: null,            // Track currently focused input for keyboard
-  marketingOptIn: false,           // Track marketing email consent
-  priceBreakdownExpanded: false    // Track if price breakdown panel is expanded
+  ...newOrder()
 };
+
+function resetOrder() {
+  Object.assign(state, newOrder());
+  backgroundList = null;
+}
 
 // ============================================
 // CONFIG PARSER
@@ -52,14 +73,22 @@ const state = {
 function parseConfig(configText) {
   const config = {};
   const lines = configText.split('\n');
-  
+
   lines.forEach(line => {
     if (!line.trim() || line.startsWith('[') || !line.includes('=')) return;
     const [key, value] = line.split('=');
     const trimmedValue = value.trim();
     config[key.trim()] = isNaN(trimmedValue) ? trimmedValue : parseFloat(trimmedValue);
   });
-  
+
+  // E2P to E5P are the prices for one more email. After the last one in the file the price stays the same.
+  const emailPricing = { 1: config.E1P || 10.00 };
+  let extra = 1.00;
+  for (let count = 2; count <= MAX_EMAILS; count++) {
+    extra = config[`E${count}P`] ?? extra;
+    emailPricing[count] = emailPricing[count - 1] + extra;
+  }
+
   return {
     theme: config.THM || 'Green Screen Photos',
     eventName: config.EV || 'Special Event',
@@ -69,8 +98,12 @@ function parseConfig(configText) {
       prints: config.PF === 1,
       email: config.EF === 1,
       creditCard: config.CC === 1,
+      debitCard: config.DC === 1,
       cash: config.CK === 1,
-      check: config.CUS === 1,
+      customBackground: config.CUS === 1,
+      aiCustom: config.AIC === 1,
+      multiPrint: config.MTP !== 0,
+      webcam: config.WEC !== 0
     },
     printPricing: {
       1: config.BP || 10.00,
@@ -80,527 +113,289 @@ function parseConfig(configText) {
       5: config.P5P || 30.00,
       6: config.P6P || 35.00,
       7: config.P7P || 40.00,
-      8: config.P8P || 45.00,
+      8: config.P8P || 45.00
     },
-    emailPricing: {
-      1: config.E1P || 10.00,
-      2: (config.E1P || 10) + 1.00,
-      3: (config.E1P || 10) + 2.00,
-      4: (config.E1P || 10) + 2.50,
-      5: (config.E1P || 10) + 3.00,
-    }
+    emailPricing
   };
 }
 
 async function loadConfig() {
   try {
-    // Try to load from API first (new database-driven config)
-    const response = await mockFetch('http://localhost:5000/api/config');
+    // The operator's settings, or the sample data in the demo
+    const response = await mockFetch('./api/config');
+    if (response.ok) return await response.json();
 
-    if (response.ok) {
-      const config = await response.json();
-      console.log('✓ Config loaded from database');
-      return config;
-    }
-
-    // Fallback to config.txt if API fails
-    console.warn('⚠ API unavailable, falling back to config.txt');
+    // Fallback to config.txt if the API fails
+    console.warn('Settings not available, using config.txt');
     const txtResponse = await fetch('./public/config.txt');
-    const text = await txtResponse.text();
-    return parseConfig(text);
+    return parseConfig(await txtResponse.text());
   } catch (error) {
     console.error('Error loading config:', error);
-    // Final fallback: hardcoded defaults
-    return {
-      theme: 'Green Screen Photos',
-      eventName: 'Special Event',
-      basePrice: 10.00,
-      features: { freeMode: false, prints: true, email: true, creditCard: true, cash: true, check: false },
-      printPricing: { 1: 10, 2: 15, 3: 20, 4: 25, 5: 30, 6: 35, 7: 40, 8: 45 },
-      emailPricing: { 1: 10, 2: 11, 3: 12, 4: 12.5, 5: 13 }
-    };
+    return MOCK_CONFIG;
   }
 }
 
 // ============================================
-// BACKGROUND IMAGE PRELOADER
+// SMALL HELPERS
 // ============================================
-function preloadBackgroundImages(backgrounds) {
-  if (!backgrounds || backgrounds.length === 0) return;
-  console.log(`[PRELOAD] Preloading ${backgrounds.length} background images...`);
-  backgrounds.forEach(bg => {
-    const img = new Image();
-    img.src = `/public/backgrounds/${bg.filename}`;
+const ICONS = {
+  back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  next: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  undo: '<path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-4"/>',
+  camera: '<path d="M4 8h3.5L9 5.5h6L16.5 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>',
+  printer: '<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3M7 14h10v7H7z"/>',
+  mail: '<path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3.5 6.5L12 13l8.5-6.5"/>',
+  clock: '<circle cx="12" cy="13" r="8"/><path d="M12 8.5V13l3 2M5 3L2.5 5.5M19 3l2.5 2.5"/>',
+  warning: '<path d="M12 4L2.5 20h19zM12 10v4.5M12 17.3v.1"/>',
+  home: '<path d="M4 11l8-7 8 7v9h-5.5v-6h-5v6H4z"/>'
+};
+
+/** Small line drawing for a button. Screen readers skip it, the text next to it says the same. */
+function icon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+}
+
+/** Make typed text safe to put into HTML */
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+}
+
+function formatPrice(amount) {
+  return `$${amount.toFixed(2)}`;
+}
+
+/** plural(1, 'photo') = "1 photo", plural(3, 'photo') = "3 photos" */
+function plural(count, word, words = `${word}s`) {
+  return `${count} ${count === 1 ? word : words}`;
+}
+
+function formatPartySize() {
+  return state.partySize > 10 ? 'More than 10 people' : state.partySize === 1 ? '1 person' : `${state.partySize} people`;
+}
+
+function formatPrints() {
+  return `${plural(state.printQuantity, 'print')}${state.photoQuantity > 1 ? ' of each photo' : ''}`;
+}
+
+/** Add a click handler to every element that matches */
+function onClick(selector, handler) {
+  document.querySelectorAll(selector).forEach(element => {
+    element.addEventListener('click', () => handler(element));
   });
-  console.log('[PRELOAD] All background images queued for preload');
 }
 
 // ============================================
-// AI BACKGROUND GENERATION
+// PRICE CALCULATION
 // ============================================
-/**
- * Generate AI background from text prompt
- * This is a placeholder function ready for API integration
- * @param {string} prompt - The text description of the desired background
- * @returns {Promise<string>} Base64 encoded image data
- */
-// ============================================
-// AI GENERATION INDICATOR
-// ============================================
-/**
- * Render persistent generation indicator banner
- * DISABLED - Loading state shows in preview area instead (more useful)
- */
-function renderGenerationIndicator() {
-  // Disabled - do nothing
+// All prices come from the settings. Nothing is priced anywhere else in this file.
+
+function isFreeMode() {
+  return !!state.config?.features?.freeMode;
 }
 
-// ============================================
-// AI BACKGROUND GENERATION
-// ============================================
-async function generateAIBackground(prompt) {
-  try {
-    console.log('🎨 Generating AI background for prompt:', prompt);
-
-    // Set generation state
-    state.isGenerating = true;
-    state.generatingForPhotoIndex = state.currentPhotoIndex;
-
-    // Show persistent indicator
-    renderGenerationIndicator();
-
-    // Re-render to show loading state in preview (handled by render() now)
-    render();
-
-    // Call server endpoint to generate AI background
-    const response = await mockFetch('http://localhost:5000/api/generate-ai-background', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt })
-    });
-
-    const data = await response.json();
-
-    if (!data.success) {
-      throw new Error(data.error || 'Failed to generate background');
-    }
-
-    const base64 = data.imageBase64;
-    const imagePath = data.imagePath;
-    const tempFilename = data.tempFilename;
-    console.log('✅ AI background generated:', imagePath);
-
-    // Store the generated image info in state
-    state.aiGeneratedImages[state.currentPhotoIndex] = {
-      base64: base64,
-      path: imagePath,
-      tempFilename: tempFilename,
-      demoMode: data.demoMode || false
-    };
-
-    console.log('✅ AI background generation complete');
-
-    // Clear generation state
-    state.isGenerating = false;
-    state.generatingForPhotoIndex = null;
-    renderGenerationIndicator();
-
-    // Re-render to update button state (but only if we're still on the background screen)
-    if (state.currentScreen === 'background') {
-      render();
-    }
-
-    return base64;
-
-  } catch (error) {
-    console.error('❌ Error generating AI background:', error);
-
-    // Clear generation state on error
-    state.isGenerating = false;
-    state.generatingForPhotoIndex = null;
-    renderGenerationIndicator();
-
-    // Re-render to update button state (but only if we're still on the background screen)
-    if (state.currentScreen === 'background') {
-      render();
-    }
-
-    // Show error in preview area
-    const previewArea = document.querySelector('.background-preview-area');
-    if (previewArea) {
-      previewArea.innerHTML = `
-        <div style="width: 100%; height: 100%; background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
-          <div style="font-size: 64px; margin-bottom: 20px;">❌</div>
-          <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">Generation Failed</div>
-          <div style="font-size: 15px; color: rgba(255,255,255,0.95); margin-bottom: 24px; max-width: 400px; line-height: 1.5; background: rgba(0,0,0,0.2); padding: 16px; border-radius: 8px;">
-            ${error.message}
-          </div>
-          <button class="btn btn--outline" id="retryAIGenerationBtn" style="font-size: 14px; padding: 12px 24px; font-weight: 600; color: white; border-color: white;">
-            Try Again
-          </button>
-        </div>
-      `;
-
-      const retryBtn = document.getElementById('retryAIGenerationBtn');
-      if (retryBtn) {
-        retryBtn.addEventListener('click', () => {
-          render();
-        });
-      }
-    }
-
-    throw error;
-  }
+/** Price for this many prints of one photo */
+function getPrintPrice(prints) {
+  return isFreeMode() ? 0 : state.config?.printPricing?.[prints] || 0;
 }
 
-// ============================================
-// PRICE CALCULATION (Batch 6: Live Preview)
-// ============================================
+/** Price for sending the photos to this many email addresses. The number of photos doesn't matter. */
+function getEmailPrice(addresses) {
+  return isFreeMode() ? 0 : state.config?.emailPricing?.[addresses] || 0;
+}
+
+function wantsPrints() {
+  return state.deliveryMethod === 'print' || state.deliveryMethod === 'both';
+}
+
+function wantsEmail() {
+  return state.deliveryMethod === 'email' || state.deliveryMethod === 'both';
+}
+
+/** The addresses that were filled in, without empty fields and spaces */
+function getEmails() {
+  return state.emailAddresses.map(email => email.value.trim()).filter(Boolean);
+}
+
+/** The parts of the current price */
+function getPrices() {
+  // The email screen shows the price for one address before anything is typed
+  const addresses = Math.max(getEmails().length, state.currentScreen === 'email' ? 1 : 0);
+  const prints = wantsPrints() ? getPrintPrice(state.printQuantity) * state.photoQuantity : 0;
+  const emails = wantsEmail() ? getEmailPrice(addresses) : 0;
+  return { prints, emails, addresses, total: prints + emails };
+}
+
 /**
  * Calculate current total price based on state
  * @returns {number} Total price
  */
 function calculateCurrentPrice() {
-  const config = state.config;
-  if (!config) return 0;
-
-  // Free mode
-  if (config.features?.freeMode) return 0;
-
-  let total = 0;
-
-  console.log('[calculateCurrentPrice] deliveryMethod:', state.deliveryMethod);
-
-  // Print pricing - MULTIPLY BY PHOTO QUANTITY
-  if (state.deliveryMethod === 'print' || state.deliveryMethod === 'both') {
-    const basePrintPrice = config.printPricing?.[state.printQuantity] || 0;
-    const printTotal = basePrintPrice * state.photoQuantity;
-    console.log('[calculateCurrentPrice] Print:', {
-      printQuantity: state.printQuantity,
-      photoQuantity: state.photoQuantity,
-      basePrintPrice,
-      printTotal
-    });
-    total += printTotal;
-  } else {
-    console.log('[calculateCurrentPrice] Skipping print calculation - deliveryMethod is not print/both');
-  }
-
-  // Email pricing (base + per recipient) - Does NOT multiply by photo quantity
-  // All photos go to the same recipients
-  if (state.deliveryMethod === 'email' || state.deliveryMethod === 'both') {
-    const baseEmailPrice = config.emailPricing?.[1] || 10;
-    const numRecipients = state.emailAddresses.filter(email => email.value && email.value.trim()).length;
-    // Only add email pricing if at least one email address has been entered
-    if (numRecipients > 0) {
-      const emailTotal = baseEmailPrice + (numRecipients - 1);
-      console.log('[calculateCurrentPrice] Email:', {
-        numRecipients,
-        baseEmailPrice,
-        emailTotal
-      });
-      total += emailTotal;
-    } else {
-      console.log('[calculateCurrentPrice] Email: No valid recipients yet, skipping email price');
-    }
-  }
-
-  console.log('[calculateCurrentPrice] TOTAL:', total);
-  return total;
+  return getPrices().total;
 }
 
-/**
- * Update price display if it exists on current screen
- */
+/** Show the new price without drawing the whole screen again */
 function updatePricePreview() {
-  const pricePreviewContainer = document.getElementById('pricePreviewContainer');
-  console.log('[updatePricePreview] Called. Container exists:', !!pricePreviewContainer);
+  const pricePreview = document.getElementById('pricePreview');
+  if (pricePreview) pricePreview.textContent = formatPrice(calculateCurrentPrice());
 
-  if (pricePreviewContainer) {
-    // If breakdown is expanded, we need to re-render the entire badge HTML
-    if (state.priceBreakdownExpanded) {
-      console.log('[updatePricePreview] Breakdown is expanded, re-rendering full badge');
-      const newBadgeHtml = createPricePreviewBadge();
-      const tempDiv = document.createElement('div');
-      tempDiv.innerHTML = newBadgeHtml;
-      const newContainer = tempDiv.firstElementChild;
-      pricePreviewContainer.replaceWith(newContainer);
-      // Re-attach event listeners after replacing
-      attachEventListeners();
-    } else {
-      // Just update the price text
-      const pricePreview = document.getElementById('pricePreview');
-      if (pricePreview) {
-        const price = calculateCurrentPrice();
-        console.log('[updatePricePreview] Updating badge to:', price);
-        pricePreview.textContent = `$${price.toFixed(2)}`;
-
-        // Add pulse animation on price change
-        pricePreview.style.animation = 'none';
-        setTimeout(() => {
-          pricePreview.style.animation = 'pulse 0.5s ease-out';
-        }, 10);
-      }
-    }
-  } else {
-    console.log('[updatePricePreview] No badge container found on page');
-  }
+  const summary = document.getElementById('emailSummary');
+  if (summary) summary.innerHTML = createEmailSummary();
 }
 
-/**
- * Generate price preview badge HTML for screens (expandable with breakdown)
- * @returns {string} HTML for floating price badge/breakdown panel
- */
+/** Button with the current total, opens the breakdown */
 function createPricePreviewBadge() {
-  const config = state.config;
-  if (!config) return '';
-
-  const isFree = config?.features?.freeMode === true || config?.features?.freeMode === 1;
-  const currentPrice = isFree ? 0 : calculateCurrentPrice();
-
-  // Only show if there's a selected delivery method
-  if (!state.deliveryMethod) return '';
-
-  // Calculate breakdown components
-  let printSubtotal = 0;
-  let emailSubtotal = 0;
-  let breakdownHtml = '';
-
-  if (!isFree) {
-    // Print pricing breakdown
-    if (state.deliveryMethod === 'print' || state.deliveryMethod === 'both') {
-      const basePrintPrice = config.printPricing?.[state.printQuantity] || 0;
-      printSubtotal = basePrintPrice * state.photoQuantity;
-      const totalPrints = state.printQuantity * state.photoQuantity;
-      const pricePerPrint = totalPrints > 0 ? (printSubtotal / totalPrints) : 0;
-      breakdownHtml += `
-        <div style="background: rgba(255,255,255,0.25); padding: 16px; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.3);">
-          <div style="font-size: 14px; font-weight: 700; color: white; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">
-            <span style="font-size: 20px;">🖨️</span> PRINTS
-          </div>
-          <div style="font-size: 14px; color: white; line-height: 1.7; text-shadow: 0 0 3px rgba(0,0,0,0.8), 0 0 6px rgba(0,0,0,0.6), 0 2px 4px rgba(0,0,0,0.4); font-family: 'Courier New', monospace;">
-            ${state.printQuantity} prints × ${state.photoQuantity} photos = ${totalPrints} total<br>
-            ${totalPrints} × $${pricePerPrint.toFixed(2)} each
-          </div>
-          <div style="font-size: 20px; font-weight: bold; color: white; margin-top: 10px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">
-            $${printSubtotal.toFixed(2)}
-          </div>
-        </div>
-      `;
-    }
-
-    // Email pricing breakdown
-    if (state.deliveryMethod === 'email' || state.deliveryMethod === 'both') {
-      const baseEmailPrice = config.emailPricing?.[1] || 10;
-      const numRecipients = state.emailAddresses.filter(email => email.value && email.value.trim()).length;
-      if (numRecipients > 0) {
-        emailSubtotal = baseEmailPrice + (numRecipients - 1);
-        const additionalRecipients = numRecipients - 1;
-        breakdownHtml += `
-          <div style="background: rgba(255,255,255,0.25); padding: 16px; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.3);">
-            <div style="font-size: 14px; font-weight: 700; color: white; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">
-              <span style="font-size: 20px;">📧</span> EMAIL DELIVERY
-            </div>
-            <div style="font-size: 14px; color: white; line-height: 1.7; text-shadow: 0 0 3px rgba(0,0,0,0.8), 0 0 6px rgba(0,0,0,0.6), 0 2px 4px rgba(0,0,0,0.4); font-family: 'Courier New', monospace;">
-              Base price: $${baseEmailPrice.toFixed(2)}<br>
-              ${additionalRecipients > 0 ? `Additional recipients: +$${additionalRecipients.toFixed(2)}<br>` : ''}
-              ${numRecipients} ${numRecipients === 1 ? 'recipient' : 'recipients'} total
-            </div>
-            <div style="font-size: 20px; font-weight: bold; color: white; margin-top: 10px; text-align: right; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">
-              $${emailSubtotal.toFixed(2)}
-            </div>
-          </div>
-        `;
-      }
-    }
-  }
-
-  // Collapsed badge view
-  if (!state.priceBreakdownExpanded) {
-    return `
-      <div id="pricePreviewContainer" style="position: fixed; bottom: 100px; right: 20px; z-index: 90;">
-        <button id="pricePreviewBadge" style="background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%); padding: 16px 24px; border-radius: 16px; box-shadow: var(--shadow-2xl); display: flex; flex-direction: column; align-items: center; animation: slideUp 0.3s ease-out; border: none; cursor: pointer; transition: all 0.3s ease; min-width: 140px;" onmouseover="this.style.transform='translateY(-4px) scale(1.05)'; this.style.boxShadow='0 32px 80px rgba(0, 0, 0, 0.3)'" onmouseout="this.style.transform='translateY(0) scale(1)'; this.style.boxShadow='0 24px 64px rgba(0, 0, 0, 0.25)'">
-          <div style="font-size: 14px; color: white; margin-bottom: 4px; font-weight: 700; letter-spacing: 1px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">CURRENT TOTAL</div>
-          <div id="pricePreview" style="font-size: 36px; font-weight: bold; color: white; line-height: 1; text-shadow: 0 1px 4px rgba(0,0,0,0.5);">$${currentPrice.toFixed(2)}</div>
-          <div style="font-size: 13px; color: white; margin-top: 4px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">Click for breakdown ↑</div>
-        </button>
-      </div>
-    `;
-  }
-
-  // Expanded breakdown view
   return `
-    <div id="pricePreviewContainer" style="position: fixed; bottom: 100px; right: 20px; z-index: 90; max-width: 360px;">
-      <div style="background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%); padding: 20px; border-radius: 16px; box-shadow: var(--shadow-2xl); animation: slideUp 0.3s ease-out;">
-        <!-- Header with close button -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-          <div style="font-size: 16px; color: white; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">PRICE BREAKDOWN</div>
-          <button id="collapseBreakdownBtn" style="background: rgba(255,255,255,0.3); border: none; color: white; width: 32px; height: 32px; border-radius: 50%; cursor: pointer; font-size: 18px; font-weight: bold; display: flex; align-items: center; justify-content: center; transition: all 0.2s; box-shadow: 0 2px 4px rgba(0,0,0,0.15);" onmouseover="this.style.background='rgba(255,255,255,0.4)'" onmouseout="this.style.background='rgba(255,255,255,0.3)'">
-            ↓
-          </button>
-        </div>
+    <button class="total total--button" id="pricePreviewBadge" aria-haspopup="dialog">
+      <span class="total__label">Current total</span>
+      <span class="total__price" id="pricePreview">${formatPrice(calculateCurrentPrice())}</span>
+      <span class="total__more">See the breakdown</span>
+    </button>
+  `;
+}
 
-        <!-- Breakdown sections -->
-        ${breakdownHtml}
-
-        <!-- Grand total -->
-        <div style="border-top: 2px solid rgba(255,255,255,0.4); padding-top: 12px; margin-top: 8px;">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <div style="font-size: 16px; font-weight: 700; color: white; letter-spacing: 0.5px; text-shadow: 0 1px 3px rgba(0,0,0,0.4);">TOTAL</div>
-            <div style="font-size: 42px; font-weight: bold; color: white; line-height: 1; text-shadow: 0 1px 4px rgba(0,0,0,0.5);">$${currentPrice.toFixed(2)}</div>
-          </div>
-        </div>
-      </div>
+/** Plain box with the total, for the screens where the price is final */
+function createTotal(label) {
+  return `
+    <div class="total">
+      <span class="total__label">${label}</span>
+      <span class="total__price">${formatPrice(calculateCurrentPrice())}</span>
     </div>
   `;
 }
 
+function showPriceBreakdown() {
+  const prices = getPrices();
+
+  openDialog('priceBreakdown', 'dialog--breakdown', `
+    <h2 class="dialog__title" id="priceBreakdownTitle">Price breakdown</h2>
+    ${wantsPrints() ? `
+      <div class="breakdown">
+        <h3 class="breakdown__name">${icon('printer')} Prints</h3>
+        <p>${plural(state.printQuantity, 'print')} of a photo: ${formatPrice(getPrintPrice(state.printQuantity))}</p>
+        <p>&times; ${plural(state.photoQuantity, 'photo')}</p>
+        <p class="breakdown__price">${formatPrice(prices.prints)}</p>
+      </div>
+    ` : ''}
+    ${wantsEmail() && prices.addresses > 0 ? `
+      <div class="breakdown">
+        <h3 class="breakdown__name">${icon('mail')} Email</h3>
+        <p>First address: ${formatPrice(getEmailPrice(1))}</p>
+        ${prices.addresses > 1 ? `<p>${prices.addresses - 1} more: ${formatPrice(prices.emails - getEmailPrice(1))}</p>` : ''}
+        <p class="breakdown__price">${formatPrice(prices.emails)}</p>
+      </div>
+    ` : ''}
+    <p class="breakdown__total"><span>Total</span> <span>${formatPrice(prices.total)}</span></p>
+    <button class="btn btn--glass" id="closeBreakdownBtn">Close</button>
+  `);
+
+  onClick('#closeBreakdownBtn', () => closeDialog('priceBreakdown'));
+}
+
 // ============================================
-// NAVIGATION HELPERS (Sequential Navigation)
+// NAVIGATION
 // ============================================
 /**
- * Navigate to a new screen with step tracking
- * @param {string} newScreen - Screen to navigate to
- * @param {boolean} skipHistory - If true, don't add to history (for back navigation)
+ * The steps of this order. Which ones are in it depends on the settings and on the chosen delivery.
+ * The buttons "Back" and "Continue" and the progress bar all use this list.
  */
-function navigateTo(newScreen, skipHistory = false) {
-  // IMPORTANT: Reset all state when going to attract/welcome screen
-  if (newScreen === 'attract' || newScreen === 'welcome') {
-    // Reset entire state to defaults
-    state.currentStep = 0;
-    state.screenHistory = [];
-    state.visitedSteps = [];
-    state.customerName = '';
-    state.partySize = 1;
-    state.photoQuantity = 1;
-    state.useSameBackground = false;  // DEFAULT: unchecked - user can choose different background per photo
-    state.currentPhotoIndex = 0;
-    state.selectedBackground = null;
-    state.selectedBackgrounds = [];
-    state.backgroundName = '';
-    state.backgroundCategory = 'Nature';
-    state.aiCustomSelected = false;
-    state.customMode = 'manual';
-    state.aiPrompts = [];
-    state.currentAiPrompt = '';
-    state.aiGeneratedImages = [];
-    state.deliveryMethod = null;
-    state.printQuantity = 0;
-    state.emailAddresses = [];
-    state.paymentMethod = null;
-    state.customerPhoto = null;
-    state.capturedPhotos = [];
-    state.photoCaptured = false;
-    state.customerNumber = null;
-    state.totalPrice = 0;
-    state.reviewedOnce = false;
-    state.focusedInputId = null;
-    state.welcomeTimer = null;
+function getSteps() {
+  const features = state.config?.features || {};
+  const canChoose = features.prints && features.email;
 
-    // Clear localStorage
-    clearSavedState();
+  return [
+    { screen: 'photoQuantity', label: 'Photos' },
+    { screen: 'background', label: 'Background' },
+    { screen: 'partySize', label: 'Party size' },
+    canChoose && { screen: 'delivery', label: 'Delivery' },
+    features.prints && state.deliveryMethod !== 'email' && { screen: 'quantity', label: 'Prints' },
+    features.email && state.deliveryMethod !== 'print' && { screen: 'email', label: 'Email' },
+    { screen: 'name', label: 'Name' },
+    features.webcam && { screen: 'photo', label: 'ID photo' },
+    { screen: 'review', label: 'Review' },
+    !isFreeMode() && { screen: 'payment', label: 'Payment' }
+  ].filter(Boolean);
+}
 
-    // Set current screen and render
-    state.currentScreen = newScreen;
-    render();
-    return;
+/** Position of the open screen in the list of steps */
+function getStepIndex() {
+  const screen = state.currentScreen === 'photoConfirm' ? 'photo' : state.currentScreen;
+  return getSteps().findIndex(step => step.screen === screen);
+}
+
+/** Has the customer given everything this step asks for? */
+function isAnswered(screen) {
+  switch (screen) {
+    case 'background': return findMissingBackground() === -1;
+    case 'delivery': return !!state.deliveryMethod;
+    case 'quantity': return state.printQuantity > 0;
+    case 'email': return getEmails().length > 0 && !findEmailProblem();
+    case 'review': return state.reviewedOnce;
+    case 'payment': return !!state.paymentMethod;
+    default: return state.visitedSteps.includes(screen);
   }
+}
 
-  // Clear welcome timer when leaving welcome screen
-  if (state.currentScreen === 'welcome' && state.welcomeTimer) {
-    clearTimeout(state.welcomeTimer);
-    state.welcomeTimer = null;
-  }
+/** Open a screen */
+function navigateTo(newScreen) {
+  // At the first two screens the order is over or hasn't begun: forget everything
+  if (newScreen === 'attract' || newScreen === 'welcome') resetOrder();
+  if (newScreen !== 'photo') stopWebcam();
+  if (newScreen === 'review') state.editing = false;
 
-  // Clear focused input when leaving email or name screens
-  if (state.currentScreen === 'email' || state.currentScreen === 'name') {
-    state.focusedInputId = null;
-  }
-
-  // Don't track attract or receipt screens in history
-  if (!skipHistory && state.currentScreen !== 'attract' && state.currentScreen !== 'receipt') {
-    state.screenHistory.push(state.currentScreen);
-  }
-
-  // Track visited steps
-  const stepNumber = SCREEN_TO_STEP[newScreen];
-  if (stepNumber && !state.visitedSteps.includes(stepNumber)) {
-    state.visitedSteps.push(stepNumber);
-  }
-
-  // Reset photo index when returning to background screen
-  if (newScreen === 'background') {
-    state.currentPhotoIndex = 0;
-  }
-
+  if (!state.visitedSteps.includes(newScreen)) state.visitedSteps.push(newScreen);
+  state.focusedInputId = null;
   state.currentScreen = newScreen;
   render();
 }
 
-/**
- * Navigate back using sequential step order (not history)
- */
-function goBack() {
-  const currentStep = SCREEN_TO_STEP[state.currentScreen];
+/** Go to the next step */
+function goNext() {
+  const steps = getSteps();
+  const rest = steps.slice(getStepIndex() + 1);
 
-  if (!currentStep) {
-    // If not in a numbered step, go to attract
-    navigateTo('attract', true);
+  // After "Edit" go straight back to the review, unless the change needs one more answer
+  const next = state.editing ? rest.find(step => step.screen === 'review' || !isAnswered(step.screen)) : rest[0];
+
+  if (!next) {
+    navigateTo('processing');
+    return;
+  }
+  if (next.screen === 'background') state.currentPhotoIndex = 0;
+  navigateTo(next.screen);
+}
+
+/** Go one step back */
+function goBack() {
+  // Each photo has its own background: first go back through the photos
+  if (state.currentScreen === 'background' && state.currentPhotoIndex > 0) {
+    state.currentPhotoIndex--;
+    render();
+    return;
+  }
+  if (state.currentScreen === 'photoConfirm') {
+    navigateTo('photo');
     return;
   }
 
-  // Find the previous step in sequence (only from defined steps)
-  const stepNumbers = Object.keys(STEP_TO_SCREEN).map(Number).sort((a, b) => a - b);
-  const currentIndex = stepNumbers.indexOf(currentStep);
-
-  if (currentIndex > 0) {
-    const previousStep = stepNumbers[currentIndex - 1];
-    let previousScreen = STEP_TO_SCREEN[previousStep];
-
-    const config = state.config;
-    const printsEnabled = config?.features?.prints !== false;
-    const emailEnabled = config?.features?.email !== false;
-    const webcamEnabled = config?.features?.webcam !== false;
-
-    // Special case: If going back from email screen
-    if (state.currentScreen === 'email') {
-      // If prints are disabled, skip delivery and quantity screens, go to party size
-      if (!printsEnabled) {
-        previousScreen = 'partySize';
-      }
-      // If prints enabled but delivery is email-only, skip quantity screen, go to delivery
-      else if (state.deliveryMethod === 'email' && previousScreen === 'quantity') {
-        previousScreen = 'delivery';
-      }
-    }
-
-    // Special case: If going back from quantity screen
-    if (state.currentScreen === 'quantity' && previousScreen === 'delivery') {
-      // If email is disabled, skip delivery screen, go to party size
-      if (!emailEnabled) {
-        previousScreen = 'partySize';
-      }
-    }
-
-    // Special case: If going back from review screen
-    if (state.currentScreen === 'review' && previousScreen === 'photo') {
-      // If webcam is disabled, skip photo screen, go to name
-      if (!webcamEnabled) {
-        previousScreen = 'name';
-      }
-    }
-
-    // Additional validation: ensure previousScreen is defined
-    if (previousScreen) {
-      navigateTo(previousScreen, true);
-    } else {
-      // Fallback: go to welcome if screen is undefined
-      navigateTo('welcome', true);
-    }
+  const steps = getSteps();
+  const previous = steps[getStepIndex() - 1];
+  if (state.editing && steps.every(step => step.screen === 'review' || step.screen === 'payment' || isAnswered(step.screen))) {
+    navigateTo('review');
+  } else if (previous) {
+    if (previous.screen === 'background') state.currentPhotoIndex = state.useSameBackground ? 0 : state.photoQuantity - 1;
+    navigateTo(previous.screen);
   } else {
-    // At first step, go to welcome
-    navigateTo('welcome', true);
+    navigateTo('welcome');
   }
+}
+
+/** Open a step from the progress bar or with an "Edit" button */
+function openStep(screen) {
+  if (screen === 'background') state.currentPhotoIndex = 0;
+  navigateTo(screen);
 }
 
 // ============================================
@@ -638,45 +433,29 @@ function bindData(fragment, bindings) {
  * Insert dynamic content into placeholder
  * @param {DocumentFragment|Element} fragment - DOM fragment or element
  * @param {string} placeholderName - Name of the data-dynamic attribute
- * @param {string|Element} content - HTML string or DOM element to insert
+ * @param {string} content - HTML string to insert
  */
 function insertDynamic(fragment, placeholderName, content) {
   const placeholder = fragment.querySelector(`[data-dynamic="${placeholderName}"]`);
   if (placeholder) {
-    if (typeof content === 'string') {
-      placeholder.innerHTML = content;
-    } else {
-      placeholder.appendChild(content);
-    }
+    placeholder.innerHTML = content;
   }
 }
 
-/**
- * Insert a component template into a placeholder
- * @param {DocumentFragment|Element} fragment - DOM fragment or element
- * @param {string} componentName - Name of the data-component attribute
- * @param {DocumentFragment|Element} component - Component to insert
- */
-function insertComponent(fragment, componentName, component) {
-  const placeholder = fragment.querySelector(`[data-component="${componentName}"]`);
-  if (placeholder) {
-    placeholder.appendChild(component);
-  }
+/** The render system works with HTML strings, so turn a filled template into one */
+function fragmentToHtml(fragment) {
+  const div = document.createElement('div');
+  div.appendChild(fragment);
+  return div.innerHTML;
 }
 
 // ============================================
 // CUSTOMER NUMBER GENERATOR
 // ============================================
 /**
- * Generate a unique customer ID using timestamp + random string
+ * Generate a customer ID using the date + random characters
  * Format: GS-YYYYMMDD-XXXX
  * Example: GS-20251022-A3K9
- *
- * This ensures:
- * - No collisions even if localStorage is cleared
- * - Works across multiple devices/kiosks
- * - Easy to read on receipts
- * - Sortable by date
  */
 function generateCustomerNumber() {
   // Get current date in YYYYMMDD format
@@ -684,469 +463,236 @@ function generateCustomerNumber() {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
-  const dateStr = `${year}${month}${day}`;
 
-  // Generate random 4-character alphanumeric string
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Removed confusing chars (0, O, I, 1)
+  // Without characters that look alike (0, O, I, 1)
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let random = '';
   for (let i = 0; i < 4; i++) {
     random += chars.charAt(Math.floor(Math.random() * chars.length));
   }
 
-  const customerId = `GS-${dateStr}-${random}`;
-
-  // Store in localStorage for reference (optional - for tracking/debugging)
-  try {
-    const existingIds = JSON.parse(localStorage.getItem('generatedCustomerIds') || '[]');
-    existingIds.push({ id: customerId, timestamp: now.toISOString() });
-
-    // Keep only last 100 IDs to prevent localStorage bloat
-    if (existingIds.length > 100) {
-      existingIds.shift();
-    }
-
-    localStorage.setItem('generatedCustomerIds', JSON.stringify(existingIds));
-  } catch (error) {
-    console.warn('Could not store customer ID history:', error);
-  }
-
-  return customerId;
+  return `GS-${year}${month}${day}-${random}`;
 }
 
+/** Give the finished order to the kiosk server. In the demo it goes nowhere. */
 async function submitOrderToAPI() {
-  try {
-    // Prepare order data
-    const orderData = {
-      customerNumber: state.customerNumber,
-      customerName: state.customerName,
-      partySize: state.partySize,
-      photoQuantity: state.photoQuantity,
-      useSameBackground: state.useSameBackground,
-      customerPhoto: state.customerPhoto, // Base64 image
-      selectedBackground: state.selectedBackground,
-      selectedBackgrounds: state.selectedBackgrounds, // Array of backgrounds per photo
-      backgroundId: state.selectedBackground || 'none', // Ensure backgroundId is always present
-      backgroundName: state.backgroundName || 'None',
-      aiCustomSelected: state.aiCustomSelected, // NEW: Is custom background mode active
-      aiPrompts: state.aiPrompts, // NEW: Array of custom prompts (one per photo)
-      aiGeneratedImages: state.aiGeneratedImages, // NEW: Array of AI generated image info (with temp filenames)
-      deliveryMethod: state.deliveryMethod,
-      printQuantity: state.printQuantity,
-      emailAddresses: state.emailAddresses.map(e => typeof e === 'object' ? e.value : e), // Extract values
-      paymentMethod: state.paymentMethod,
-      totalPrice: state.totalPrice,
-      marketingOptIn: state.marketingOptIn,
-      eventName: state.config?.eventName || null,
-      eventDate: new Date().toISOString().split('T')[0]
-    };
-
-    console.log('Submitting order to API...', orderData);
-
-    // Submit to backend
-    const response = await mockFetch('http://localhost:5000/api/transactions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(orderData)
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`HTTP error! status: ${response.status} - ${errorText}`);
-    }
-
-    const result = await response.json();
-
-    if (!result.success) {
-      throw new Error(result.error || 'Failed to create transaction');
-    }
-
-    console.log('Order submitted successfully:', result);
-    return result;
-
-  } catch (error) {
-    console.error('Error submitting order:', error);
-    throw error;
-  }
-}
-
-// ============================================
-// STATE PERSISTENCE (T1)
-// ============================================
-function saveState() {
-  // Don't save attract or receipt screens
-  if (state.currentScreen === 'attract' || state.currentScreen === 'receipt') {
-    return;
-  }
-
-  const stateToSave = {
-    currentScreen: state.currentScreen,
-    currentStep: state.currentStep,
-    screenHistory: state.screenHistory,
-    visitedSteps: state.visitedSteps,
+  const background = getBackground(0);
+  const orderData = {
+    customerNumber: state.customerNumber,
     customerName: state.customerName,
     partySize: state.partySize,
     photoQuantity: state.photoQuantity,
     useSameBackground: state.useSameBackground,
-    currentPhotoIndex: state.currentPhotoIndex,
-    selectedBackground: state.selectedBackground,
+    customerPhoto: state.customerPhoto,
     selectedBackgrounds: state.selectedBackgrounds,
-    backgroundName: state.backgroundName,
-    backgroundCategory: state.backgroundCategory,
+    backgroundId: background?.id || 'none',
+    backgroundName: background?.name || 'None',
+    aiPrompts: state.selectedBackgrounds.map(bg => bg?.prompt || ''),
+    aiGeneratedImages: state.aiGeneratedImages,
     deliveryMethod: state.deliveryMethod,
-    printQuantity: state.printQuantity,
-    emailAddresses: state.emailAddresses,
-    paymentMethod: state.paymentMethod,
-    totalPrice: state.totalPrice,
-    reviewedOnce: state.reviewedOnce,
-    timestamp: Date.now()
+    printQuantity: wantsPrints() ? state.printQuantity : 0,
+    emailAddresses: wantsEmail() ? getEmails() : [],
+    paymentMethod: state.paymentMethod || 'free',
+    totalPrice: calculateCurrentPrice(),
+    marketingOptIn: state.marketingOptIn,
+    eventName: state.config?.eventName || null,
+    eventDate: new Date().toLocaleDateString('en-CA') // YYYY-MM-DD in local time
   };
 
-  localStorage.setItem('kioskState', JSON.stringify(stateToSave));
-}
+  const response = await mockFetch('./api/transactions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(orderData)
+  });
 
-function loadState() {
-  try {
-    const saved = localStorage.getItem('kioskState');
-    if (!saved) return null;
-
-    const savedState = JSON.parse(saved);
-
-    // Check if saved state is less than 1 hour old
-    const oneHour = 60 * 60 * 1000;
-    if (Date.now() - savedState.timestamp > oneHour) {
-      clearSavedState();
-      return null;
-    }
-
-    return savedState;
-  } catch (error) {
-    console.error('Error loading saved state:', error);
-    return null;
+  const result = await response.json();
+  if (!response.ok || !result.success) {
+    throw new Error(result.error || 'The order could not be saved');
   }
 }
 
-function clearSavedState() {
-  localStorage.removeItem('kioskState');
-}
-
-function restoreState(savedState) {
-  if (!savedState) return;
-
-  state.currentScreen = savedState.currentScreen;
-  state.currentStep = savedState.currentStep;
-  state.screenHistory = savedState.screenHistory || [];
-  state.visitedSteps = savedState.visitedSteps || [];
-  state.customerName = savedState.customerName;
-  state.partySize = savedState.partySize;
-  state.photoQuantity = savedState.photoQuantity || 1;
-  state.useSameBackground = savedState.useSameBackground !== undefined ? savedState.useSameBackground : false;
-  state.currentPhotoIndex = savedState.currentPhotoIndex || 0;
-  state.selectedBackground = savedState.selectedBackground;
-  state.selectedBackgrounds = savedState.selectedBackgrounds || [];
-  state.backgroundName = savedState.backgroundName;
-  state.backgroundCategory = savedState.backgroundCategory;
-  state.deliveryMethod = savedState.deliveryMethod;
-  state.printQuantity = savedState.printQuantity;
-  // C6: Ensure email addresses are objects with IDs
-  state.emailAddresses = (savedState.emailAddresses || []).map(email =>
-    typeof email === 'string' ? { id: generateEmailId(), value: email } : email
-  );
-  state.paymentMethod = savedState.paymentMethod;
-  state.totalPrice = savedState.totalPrice;
-  state.reviewedOnce = savedState.reviewedOnce;
-}
-
-// ============================================
-// EMAIL ID GENERATOR (C6)
-// ============================================
-let emailIdCounter = 0;
-function generateEmailId() {
-  return `email-${Date.now()}-${emailIdCounter++}`;
+/** Earlier versions kept data in the browser. Remove what they left behind. */
+function forgetOldData() {
+  try {
+    localStorage.removeItem('kioskState');
+    localStorage.removeItem('generatedCustomerIds');
+  } catch (error) {
+    // Storage is switched off in this browser, so there is nothing to remove
+  }
 }
 
 // ============================================
 // ON-SCREEN KEYBOARD
 // ============================================
+// Only on screens with room for it. A phone brings its own keyboard, and there this one isn't drawn at all.
+const kioskKeyboard = window.matchMedia('(min-width: 700px) and (min-height: 620px)');
+
 // Track caps lock and shift state globally for keyboard
 let capsLockEnabled = false;
 let shiftEnabled = false;
 
-function createKeyboard(inputId, includeEmailShortcuts = false) {
-  const keys = includeEmailShortcuts ? [
+const KEY_LABELS = {
+  'SPACE': 'Space',
+  'DELETE': 'Delete',
+  'CAPS': 'Caps',
+  'SHIFT': 'Shift'
+};
+
+function createKeyboard(includeEmailShortcuts = false) {
+  if (!kioskKeyboard.matches) return '';
+
+  const keys = [
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
     ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
     ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-    ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '@', '.', '-', '_'],
-    ['@GMAIL', '@YAHOO', '@HOTMAIL', '@OUTLOOK'],
-    ['SHIFT', 'CAPS', 'SPACE', 'DELETE']
-  ] : [
-    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
-    ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
-    ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'],
-    ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '-', "'", '.'],
+    includeEmailShortcuts
+      ? ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '@', '.', '-', '_']
+      : ['Z', 'X', 'C', 'V', 'B', 'N', 'M', '-', "'", '.'],
+    includeEmailShortcuts ? ['@gmail.com', '@yahoo.com', '@hotmail.com', '@outlook.com'] : [],
     ['SHIFT', 'CAPS', 'SPACE', 'DELETE']
   ];
 
-  let html = '<div class="keyboard">';
-
-  keys.forEach((row, rowIndex) => {
-    html += '<div class="keyboard__row">';
-    row.forEach(key => {
-      const classes = ['keyboard__key'];
-      if (key === 'SPACE') classes.push('keyboard__key--space');
-      if (key === 'DELETE') classes.push('keyboard__key--delete', 'keyboard__key--wide');
-      if (key === 'CAPS') classes.push('keyboard__key--caps', 'keyboard__key--wide');
-      if (key === 'SHIFT') classes.push('keyboard__key--shift', 'keyboard__key--wide');
-      if (key.startsWith('@')) classes.push('keyboard__key--shortcut');
-
-      const displayText = {
-        'SPACE': 'Space',
-        'DELETE': '⌫ Delete',
-        'CAPS': '⇪ CAPS',
-        'SHIFT': '⇧ Shift',
-        '@GMAIL': '@gmail.com',
-        '@YAHOO': '@yahoo.com',
-        '@HOTMAIL': '@hotmail.com',
-        '@OUTLOOK': '@outlook.com'
-      }[key] || key;
-
-      html += `<button class="${classes.join(' ')}" data-key="${key}" data-input-id="${inputId}">
-        ${displayText}
-      </button>`;
-    });
-    html += '</div>';
-  });
-
-  html += '</div>';
-  return html;
-}
-
-function attachKeyboardListeners() {
-  const keyboardKeys = document.querySelectorAll('.keyboard__key');
-  keyboardKeys.forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      const key = btn.dataset.key;
-      // Use focused input from state if available, otherwise fall back to data attribute
-      const inputId = state.focusedInputId || btn.dataset.inputId;
-      const input = document.getElementById(inputId);
-
-      if (!input) return;
-
-      if (key === 'SHIFT') {
-        // Enable shift for next letter only
-        shiftEnabled = true;
-        // Update visual state of SHIFT button
-        const shiftButtons = document.querySelectorAll('.keyboard__key--shift');
-        shiftButtons.forEach(shiftBtn => {
-          shiftBtn.style.background = 'var(--color-warning)';
-          shiftBtn.style.color = 'white';
-          shiftBtn.style.fontWeight = 'bold';
-        });
-        return;
-      } else if (key === 'CAPS') {
-        // Toggle caps lock (disable shift if active)
-        capsLockEnabled = !capsLockEnabled;
-        if (capsLockEnabled) {
-          shiftEnabled = false;
-          // Clear shift visual state
-          const shiftButtons = document.querySelectorAll('.keyboard__key--shift');
-          shiftButtons.forEach(shiftBtn => {
-            shiftBtn.style.background = '';
-            shiftBtn.style.color = '';
-            shiftBtn.style.fontWeight = '';
-          });
-        }
-        // Update visual state of CAPS button
-        const capsButtons = document.querySelectorAll('.keyboard__key--caps');
-        capsButtons.forEach(capsBtn => {
-          if (capsLockEnabled) {
-            capsBtn.style.background = 'var(--color-primary)';
-            capsBtn.style.color = 'white';
-            capsBtn.style.fontWeight = 'bold';
-          } else {
-            capsBtn.style.background = '';
-            capsBtn.style.color = '';
-            capsBtn.style.fontWeight = '';
-          }
-        });
-        return;
-      } else if (key === 'DELETE') {
-        input.value = input.value.slice(0, -1);
-      } else if (key === 'SPACE') {
-        input.value += ' ';
-      } else if (key === '@GMAIL') {
-        input.value += '@gmail.com';
-      } else if (key === '@YAHOO') {
-        input.value += '@yahoo.com';
-      } else if (key === '@HOTMAIL') {
-        input.value += '@hotmail.com';
-      } else if (key === '@OUTLOOK') {
-        input.value += '@outlook.com';
-      } else if (key) {
-        // Keep numbers and symbols as-is, apply caps lock or shift to letters
-        const isNumber = /^[0-9]$/.test(key);
-        const isSymbol = /^[-_'@.]$/.test(key);
-        if (isNumber || isSymbol) {
-          input.value += key;
-        } else {
-          // Use uppercase if either shift or caps lock is enabled
-          const shouldCapitalize = shiftEnabled || capsLockEnabled;
-          input.value += shouldCapitalize ? key.toUpperCase() : key.toLowerCase();
-
-          // Clear shift after using it (single-use)
-          if (shiftEnabled) {
-            shiftEnabled = false;
-            const shiftButtons = document.querySelectorAll('.keyboard__key--shift');
-            shiftButtons.forEach(shiftBtn => {
-              shiftBtn.style.background = '';
-              shiftBtn.style.color = '';
-              shiftBtn.style.fontWeight = '';
-            });
-          }
-        }
-      }
-
-      // Update state for email inputs (C6: Using unique IDs)
-      if (input.classList.contains('email-input')) {
-        const emailId = input.dataset.emailId;
-        const emailObj = state.emailAddresses.find(email => email.id === emailId);
-        if (emailObj) {
-          emailObj.value = input.value;
-        }
-      }
-
-      // Update state for name input
-      if (input.id === 'nameInput') {
-        state.customerName = input.value;
-      }
-
-      // Trigger input event to update state
-      input.dispatchEvent(new Event('input'));
-    });
-  });
-}
-
-// ============================================
-// PRICE TRACKER
-// ============================================
-// REMOVED: Duplicate calculateCurrentPrice function - using the one at line 108 instead
-
-function createPriceTracker() {
-  const total = calculateCurrentPrice();
-  if (total === 0 && !state.deliveryMethod) return '';
-
+  // The keys are no tab stops: whoever tabs through the page has a real keyboard
   return `
-    <div class="price-tracker">
-      <div class="price-tracker__label">Current Total</div>
-      <div class="price-tracker__amount">$${total.toFixed(2)}</div>
+    <div class="keyboard" role="group" aria-label="On-screen keyboard">
+      ${keys.filter(row => row.length > 0).map(row => `
+        <div class="keyboard__row">
+          ${row.map(key => {
+            const classes = ['keyboard__key'];
+            if (key === 'SPACE') classes.push('keyboard__key--space');
+            if (key === 'DELETE') classes.push('keyboard__key--delete', 'keyboard__key--wide');
+            if (key === 'CAPS' || key === 'SHIFT') classes.push('keyboard__key--mode', 'keyboard__key--wide');
+            if (key.startsWith('@')) classes.push('keyboard__key--shortcut');
+
+            return `<button type="button" class="${classes.join(' ')}" data-key="${escapeHtml(key)}" tabindex="-1">${escapeHtml(KEY_LABELS[key] || key)}</button>`;
+          }).join('')}
+        </div>
+      `).join('')}
     </div>
   `;
 }
 
-// ============================================
-// PROGRESS BAR
-// ============================================
-// Map screens to step numbers for sequential navigation
-const SCREEN_TO_STEP = {
-  'photoQuantity': 1,
-  'background': 2,
-  'partySize': 3,
-  'delivery': 4,
-  'quantity': 5,
-  'email': 7,
-  'name': 8,
-  'photo': 9,
-  'photoConfirm': 9,
-  'review': 10,
-  'payment': 11
-};
+/** Type a key of the on-screen keyboard where the cursor is */
+function typeKey(key) {
+  const input = document.getElementById(state.focusedInputId);
+  if (!input) return;
 
-// Map step numbers to screens for back navigation
-const STEP_TO_SCREEN = {
-  1: 'photoQuantity',
-  2: 'background',
-  3: 'partySize',
-  4: 'delivery',
-  5: 'quantity',
-  7: 'email',
-  8: 'name',
-  9: 'photo',
-  10: 'review',
-  11: 'payment'
-};
+  if (key === 'SHIFT') {
+    // Shift counts for the next letter only
+    shiftEnabled = !shiftEnabled;
+  } else if (key === 'CAPS') {
+    capsLockEnabled = !capsLockEnabled;
+    shiftEnabled = false;
+  } else {
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const isLetter = /^[A-Z]$/.test(key);
+    let text = key;
+    if (key === 'DELETE') text = '';
+    if (key === 'SPACE') text = ' ';
+    if (isLetter && !shiftEnabled && !capsLockEnabled) text = key.toLowerCase();
 
-function createProgressBar(currentStep, totalSteps) {
-  // Check which features are enabled
-  const printsEnabled = state.config?.features?.prints === true || state.config?.features?.prints === 1;
-  const emailEnabled = state.config?.features?.email === true || state.config?.features?.email === 1;
-  const webcamEnabled = state.config?.features?.webcam === true || state.config?.features?.webcam === 1;
-
-  // Step labels for navigation - filter based on enabled features
-  let stepLabels = [
-    { step: 1, label: '# Photos', screen: 'photoQuantity' },
-    { step: 2, label: 'Background', screen: 'background' },
-    { step: 3, label: 'Party Size', screen: 'partySize' },
-    { step: 4, label: 'Delivery', screen: 'delivery', showIf: printsEnabled && emailEnabled }, // Only show if both enabled
-    { step: 5, label: 'Quantity', screen: 'quantity', showIf: printsEnabled }, // Only show if prints enabled
-    { step: 7, label: 'Email', screen: 'email', showIf: emailEnabled }, // Only show if email enabled
-    { step: 8, label: 'Name', screen: 'name' },
-    { step: 9, label: 'ID Photo', screen: 'photo', showIf: webcamEnabled }, // Only show if webcam enabled
-    { step: 10, label: 'Review', screen: 'review' },
-    { step: 11, label: 'Payment', screen: 'payment' },
-    { step: 12, label: 'Complete', screen: 'receipt' }
-  ];
-
-  // Filter out steps that shouldn't be shown
-  stepLabels = stepLabels.filter(s => s.showIf === undefined || s.showIf === true);
-
-  let dots = '';
-  for (let i = 1; i <= totalSteps; i++) {
-    // Skip step 6 (not used in workflow)
-    if (i === 6) continue;
-
-    // Skip steps that have been filtered out
-    const stepInfo = stepLabels.find(s => s.step === i);
-    if (!stepInfo) continue;
-
-    let className = 'progress__dot';
-    const isVisited = state.visitedSteps.includes(i);
-    const isCurrent = i === currentStep;
-
-    // Mark completed steps (visited and before current)
-    if (isVisited && i < currentStep) className += ' progress__dot--complete';
-    else if (isCurrent) className += ' progress__dot--current';
-
-    const label = stepInfo.label;
-    const targetScreen = stepInfo.screen;
-
-    // Make all visited steps clickable (including current)
-    const isClickable = isVisited || isCurrent;
-
-    if (isClickable) {
-      dots += `
-        <div class="progress__step" data-screen="${targetScreen}" style="display: flex; flex-direction: column; align-items: center; cursor: pointer; padding: 0 4px; opacity: 1;">
-          <div class="${className}" title="${label}" style="cursor: pointer;"></div>
-          <div style="font-size: 9px; margin-top: 2px; color: ${isCurrent ? 'var(--color-primary)' : 'var(--color-gray-600)'}; font-weight: ${isCurrent ? '700' : '600'}; white-space: nowrap; cursor: pointer;">${label}</div>
-        </div>
-      `;
-    } else {
-      dots += `
-        <div class="progress__step" style="display: flex; flex-direction: column; align-items: center; padding: 0 4px; opacity: 0.4;">
-          <div class="${className}" title="${label}"></div>
-          <div style="font-size: 9px; margin-top: 2px; color: var(--color-gray-400); font-weight: 500; white-space: nowrap;">${label}</div>
-        </div>
-      `;
+    if (input.value.length - (end - start) + text.length <= input.maxLength) {
+      input.setRangeText(text, key === 'DELETE' && start === end ? Math.max(0, start - 1) : start, end, 'end');
     }
+    if (isLetter) shiftEnabled = false;
+    input.dispatchEvent(new Event('input'));
   }
 
-  return `<footer class="progress" style="padding: 10px 16px;">
-    <div style="display: flex; justify-content: center; align-items: flex-start; gap: 16px; flex-wrap: wrap;">
-      ${dots}
+  document.querySelector('[data-key="SHIFT"]').setAttribute('aria-pressed', shiftEnabled);
+  document.querySelector('[data-key="CAPS"]').setAttribute('aria-pressed', capsLockEnabled);
+}
+
+function attachKeyboardListeners() {
+  const keyboard = document.querySelector('.keyboard');
+  if (!keyboard) return;
+
+  // Keep the cursor in the input field while keys are pressed
+  keyboard.addEventListener('mousedown', event => event.preventDefault());
+  keyboard.addEventListener('click', event => {
+    const button = event.target.closest('.keyboard__key');
+    if (button) typeKey(button.dataset.key);
+  });
+}
+
+/** Attributes for a text field: with the on-screen keyboard, a tablet keeps its own one closed */
+function inputAttributes(mode) {
+  return `inputmode="${kioskKeyboard.matches ? 'none' : mode}" autocomplete="off" spellcheck="false"`;
+}
+
+/** Put the cursor at the end of a field */
+function focusInput(input) {
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.scrollIntoView({ block: 'nearest' });
+}
+
+// ============================================
+// HEADER AND PROGRESS BAR
+// ============================================
+/** The bar on top. Phones show the number of the step there instead of the title. */
+function createHeader(title, subtitle = '') {
+  return `
+    <header class="topbar">
+      <button class="btn btn--ghost topbar__button" id="backBtn">${icon('back')} Back</button>
+      <p class="topbar__title">
+        <span class="topbar__name">${title}</span>
+        ${subtitle ? `<span class="topbar__subtitle">${subtitle}</span>` : ''}
+        <span class="topbar__count">Step ${getStepIndex() + 1} of ${getSteps().length}</span>
+      </p>
+      <button class="btn btn--danger topbar__button" id="startOverBtn">Start over</button>
+    </header>
+  `;
+}
+
+/** The bar at the bottom. Phones show only the dots. */
+function createProgressBar() {
+  const steps = getSteps();
+  const current = getStepIndex();
+  const dot = i => `<span class="progress__dot ${i < current ? 'progress__dot--complete' : i === current ? 'progress__dot--current' : ''}"></span>`;
+
+  return `
+    <nav class="progress" aria-label="Steps of your order">
+      <ol class="progress__list">
+        ${steps.map((step, i) => {
+          // A step can be opened once it was visited, as long as nothing before it is missing
+          const canOpen = i !== current && state.visitedSteps.includes(step.screen)
+            && steps.slice(0, i).every(earlier => isAnswered(earlier.screen));
+          return `
+            <li class="progress__item">
+              <button class="progress__step" id="step-${step.screen}" data-screen="${step.screen}"
+                      ${i === current ? 'aria-current="step"' : ''} ${canOpen ? '' : 'disabled'}>
+                ${dot(i)}
+                ${step.label}
+              </button>
+            </li>
+          `;
+        }).join('')}
+      </ol>
+      <div class="progress__dots" aria-hidden="true">${steps.map((step, i) => dot(i)).join('')}</div>
+    </nav>
+  `;
+}
+
+/** The big button that leads to the next step */
+function createNextButton(label = 'Continue', disabled = false, color = 'primary') {
+  return `
+    <button class="btn btn--gradient-${color} btn--next" id="nextBtn" ${disabled ? 'disabled' : ''}>
+      ${label} ${disabled ? '' : icon('next')}
+    </button>
+  `;
+}
+
+/** Header, content and progress bar of one step */
+function createStep(title, content, subtitle) {
+  return `
+    <div class="screen">
+      ${createHeader(title, subtitle)}
+      ${content}
+      ${createProgressBar()}
     </div>
-  </footer>`;
+  `;
 }
 
 // ============================================
@@ -1154,51 +700,40 @@ function createProgressBar(currentStep, totalSteps) {
 // ============================================
 function createAttractScreen() {
   const config = state.config;
-
-  // Clone template
   const fragment = cloneTemplate('attract-screen-template');
 
-  // Bind data
   bindData(fragment, {
     theme: config?.theme || 'Green Screen Photos',
     eventName: config?.eventName || 'Professional Photo Experience'
   });
 
-  // Insert dynamic pricing
-  const pricingHTML = config?.features?.freeMode
-    ? `<div style="background: var(--gradient-success); padding: 40px 80px; border-radius: 24px; display: inline-block; box-shadow: var(--shadow-2xl); animation: bounce 2s ease-in-out infinite;">
-        <p style="font-size: 72px; font-weight: bold; color: white; margin: 0;">🎉 FREE TODAY! 🎉</p>
-      </div>`
-    : `<div style="background: linear-gradient(135deg, rgba(255,255,255,0.25) 0%, rgba(255,255,255,0.15) 100%); backdrop-filter: blur(20px); padding: 48px 80px; border-radius: 28px; box-shadow: 0 12px 48px rgba(0,0,0,0.3), inset 0 1px 2px rgba(255,255,255,0.4); border: 2px solid rgba(255,255,255,0.3); max-width: 1100px; margin: 0 auto;">
-        <div style="font-size: 36px; font-weight: 800; color: white; margin-bottom: 32px; letter-spacing: 3px; text-shadow: 0 2px 10px rgba(0,0,0,0.3);">💰 PRICING 💰</div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 60px; max-width: 1000px; margin: 0 auto;">
-          <div style="text-align: center; animation: fadeInUp 0.8s ease-out;">
-            <div style="font-size: 32px; color: rgba(255,255,255,0.95); margin-bottom: 16px; font-weight: 600; text-shadow: 0 2px 8px rgba(0,0,0,0.2); white-space: nowrap;">📸 Prints Start At</div>
-            <div style="font-size: 96px; font-weight: 900; color: white; text-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 40px rgba(255,255,255,0.3); animation: priceGlow 3s ease-in-out infinite;">$${config?.basePrice?.toFixed(2) || '10.00'}</div>
-          </div>
-          <div style="text-align: center; animation: fadeInUp 0.8s ease-out 0.2s; animation-fill-mode: both;">
-            <div style="font-size: 32px; color: rgba(255,255,255,0.95); margin-bottom: 16px; font-weight: 600; text-shadow: 0 2px 8px rgba(0,0,0,0.2); white-space: nowrap;">📧 Email Delivery</div>
-            <div style="font-size: 96px; font-weight: 900; color: white; text-shadow: 0 4px 20px rgba(0,0,0,0.4), 0 0 40px rgba(255,255,255,0.3); animation: priceGlow 3s ease-in-out infinite 1.5s;">$${config?.emailPricing?.[1]?.toFixed(2) || '10.00'}</div>
-          </div>
+  insertDynamic(fragment, 'pricing', isFreeMode()
+    ? '<p class="attract__free">Free today</p>'
+    : `
+      <h2 class="attract__prices-title">Prices</h2>
+      <dl class="attract__prices">
+        <div>
+          <dt>Prints start at</dt>
+          <dd>${formatPrice(getPrintPrice(1))}</dd>
         </div>
-      </div>
-      <style>
-        @keyframes priceGlow {
-          0%, 100% { transform: scale(1); }
-          50% { transform: scale(1.02); filter: brightness(1.1); }
-        }
-        @keyframes fadeInUp {
-          from { opacity: 0; transform: translateY(20px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-      </style>`;
+        <div>
+          <dt>Email delivery</dt>
+          <dd>${formatPrice(getEmailPrice(1))}</dd>
+        </div>
+      </dl>
+    `);
 
-  insertDynamic(fragment, 'pricing', pricingHTML);
+  if (state.isDemo) {
+    insertDynamic(fragment, 'demo-note', '<p class="attract__note">This is a demo of a photo booth kiosk. Nothing is charged or sent.</p>');
+    insertDynamic(fragment, 'projects-link', createProjectsLink());
+  }
 
-  // Convert fragment to HTML string for consistency with current render system
-  const div = document.createElement('div');
-  div.appendChild(fragment);
-  return div.innerHTML;
+  return fragmentToHtml(fragment);
+}
+
+/** Only in the demo. On a real kiosk no link may lead away from the order. */
+function createProjectsLink() {
+  return '<a class="projects-link" href="https://lennypaz.com/work/#kiosk">More of my projects, on LennyPaz.com</a>';
 }
 
 // ============================================
@@ -1206,1336 +741,714 @@ function createAttractScreen() {
 // ============================================
 function createWelcomeScreen() {
   const config = state.config;
-
-  // Clone template
   const fragment = cloneTemplate('welcome-screen-template');
 
-  // Bind data
   bindData(fragment, {
     theme: config?.theme || 'Green Screen Photos',
-    eventName: config?.eventName || 'Professional Photo Experience'
+    eventName: config?.eventName || 'Professional Photo Experience',
+    ...(state.isDemo && { payText: 'Check your order. In this demo the payment is pretend' })
   });
 
-  // Convert fragment to HTML string
-  const div = document.createElement('div');
-  div.appendChild(fragment);
-  return div.innerHTML;
+  return fragmentToHtml(fragment);
 }
 
 // ============================================
 // SCREEN 3: PHOTO QUANTITY SELECTION
 // ============================================
 function createPhotoQuantityScreen() {
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Number of Photos</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
+  // Only one photo if the operator switched off more
+  const numbers = state.config?.features?.multiPrint ? [1, 2, 3, 4, 5, 6, 7, 8] : [1];
 
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; max-height: calc(100vh - 80px - 50px);">
-        <h1 style="font-size: 36px; font-weight: 900; margin-bottom: 24px; text-align: center; color: var(--color-gray-900);">How many photos would you like?</h1>
-
-        <div style="width: 100%; max-width: 900px;">
-          <!-- Number Grid (show only 1 photo if multi-print disabled) -->
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px;">
-            ${(state.config?.features?.multiPrint ? [1,2,3,4,5,6,7,8] : [1]).map(num => `
-              <button class="photo-quantity-btn" data-quantity="${num}"
-                      style="height: 100px; border-radius: 12px; border: 3px solid ${state.photoQuantity === num ? 'var(--color-success)' : 'var(--color-border)'};
-                      background: ${state.photoQuantity === num ? 'var(--gradient-success)' : 'white'}; color: ${state.photoQuantity === num ? 'white' : 'var(--color-gray-700)'};
-                      font-size: 40px; font-weight: bold; cursor: pointer; transition: all 0.2s; box-shadow: ${state.photoQuantity === num ? '0 0 0 4px rgba(16,185,129,0.3), var(--shadow-lg)' : 'var(--shadow-sm)'};
-                      display: flex; align-items: center; justify-content: center;">
-                ${num}
-              </button>
-            `).join('')}
-          </div>
-
-          <!-- Continue Button -->
-          <button class="btn btn--gradient-primary btn--large" id="nextBtn" style="width: 100%; height: 60px; font-size: 18px; font-weight: bold; box-shadow: var(--shadow-lg);">
-            CONTINUE →
-          </button>
+  return createStep('Number of photos', `
+    <main class="step">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">How many photos would you like?</h1>
+        <div class="choices choices--photos">
+          ${numbers.map(num => `
+            <button class="choice choice--number photo-quantity-btn" id="photos-${num}" data-quantity="${num}"
+                    aria-pressed="${state.photoQuantity === num}">${num}</button>
+          `).join('')}
         </div>
-      </main>
-
-      ${createProgressBar(1, state.totalSteps)}
-    </div>
-  `;
+      </div>
+      <div class="actions">${createNextButton()}</div>
+    </main>
+  `);
 }
 
 // ============================================
-// SCREEN 4: BACKGROUND SELECTION - STILL USES STRING TEMPLATES
-// (Complex dynamic content - can be refactored incrementally)
+// SCREEN 4: BACKGROUND SELECTION
 // ============================================
-async function createBackgroundScreen() {
-  // Load themes and backgrounds from database
+let backgroundList = null;           // {themes, backgrounds}, loaded once per order
+
+async function loadBackgrounds() {
+  if (backgroundList) return backgroundList;
+
   let themes = [];
   let backgrounds = [];
-  let useFilesystemFallback = false;
 
   try {
     // Fetch themes
-    const themesResponse = await mockFetch('http://localhost:5000/api/themes/enabled');
-    if (themesResponse.ok) {
-      const themesData = await themesResponse.json();
-      themes = themesData.themes || [];
-    }
+    const themesResponse = await mockFetch('./api/themes/enabled');
+    if (themesResponse.ok) themes = (await themesResponse.json()).themes || [];
 
     // Fetch all backgrounds
-    const backgroundsResponse = await mockFetch('http://localhost:5000/api/backgrounds');
-    if (backgroundsResponse.ok) {
-      const backgroundsData = await backgroundsResponse.json();
-      backgrounds = backgroundsData.backgrounds || [];
-    }
+    const backgroundsResponse = await mockFetch('./api/backgrounds');
+    if (backgroundsResponse.ok) backgrounds = (await backgroundsResponse.json()).backgrounds || [];
 
-    // If no backgrounds from database, fallback to filesystem scan
+    // If the database has none, let the server look into the folder
     if (backgrounds.length === 0) {
-      console.log('[BACKGROUNDS] No backgrounds in database, scanning filesystem...');
-      useFilesystemFallback = true;
-
-      // Try to fetch list of files from backgrounds directory via API
-      const filesResponse = await mockFetch('http://localhost:5000/api/backgrounds/scan-directory');
-      if (filesResponse.ok) {
-        const filesData = await filesResponse.json();
-        backgrounds = filesData.backgrounds || [];
-        console.log(`[BACKGROUNDS] Found ${backgrounds.length} backgrounds in filesystem`);
-      }
+      const filesResponse = await mockFetch('./api/backgrounds/scan-directory');
+      if (filesResponse.ok) backgrounds = (await filesResponse.json()).backgrounds || [];
     }
   } catch (error) {
     console.error('Error loading backgrounds:', error);
-    useFilesystemFallback = true;
   }
 
-  // If still no themes, use fallback
   if (themes.length === 0) {
     themes = [{ id: 1, name: 'Nature', tab_name: 'Nature' }];
   }
 
-  // If still no backgrounds after all attempts, set empty array (will show empty state)
-  if (backgrounds.length === 0) {
-    console.warn('[BACKGROUNDS] No backgrounds available - user needs to upload via settings');
+  backgroundList = { themes, backgrounds };
+  return backgroundList;
+}
+
+/** Which photo the background screen is about. One background for all counts as photo 1. */
+function getPhotoIndex() {
+  return state.useSameBackground ? 0 : state.currentPhotoIndex;
+}
+
+/** Chosen background of a photo */
+function getBackground(photoIndex) {
+  return state.selectedBackgrounds[state.useSameBackground ? 0 : photoIndex] || null;
+}
+
+/** First photo without a background, or -1 */
+function findMissingBackground() {
+  for (let i = 0; i < state.photoQuantity; i++) {
+    if (!getBackground(i)) return i;
   }
+  return -1;
+}
 
-  // Preload all background images into browser cache for instant display
-  preloadBackgroundImages(backgrounds);
+/** All chosen backgrounds in one line, for example "Blood Moon ×2, Black Cat" */
+function summarizeBackgrounds() {
+  const nameOf = bg => bg.id === 'ai-custom' ? `${bg.prompt} (made by AI)` : bg.name;
+  if (state.useSameBackground || state.photoQuantity === 1) return getBackground(0) ? nameOf(getBackground(0)) : 'None';
 
-  // Get selected theme (default to first theme)
-  const selectedTheme = state.backgroundCategory || themes[0]?.tab_name;
-  const currentTheme = themes.find(t => t.tab_name === selectedTheme) || themes[0];
+  const counts = {};
+  state.selectedBackgrounds.forEach(bg => {
+    if (bg) counts[nameOf(bg)] = (counts[nameOf(bg)] || 0) + 1;
+  });
+  return Object.entries(counts)
+    .map(([name, count]) => count > 1 ? `${name} ×${count}` : name)
+    .join(', ') || 'None';
+}
 
-  // Filter backgrounds by selected theme
-  const filteredBackgrounds = backgrounds.filter(bg => bg.theme_id === currentTheme.id);
+/** The uploads of an operator have no small version, so fall back to the photo itself */
+function useFullPhoto(event) {
+  const img = event.target;
+  if (img.dataset.full && !img.src.endsWith(img.dataset.full)) img.src = `./public/backgrounds/${img.dataset.full}`;
+}
 
-  // Determine current background based on mode (including AI custom prompts)
-  let currentBackgroundId;
-  if (state.aiCustomSelected) {
-    // In custom mode, check if prompt exists for current photo
-    currentBackgroundId = state.aiPrompts[state.currentPhotoIndex] ? 'ai-custom' : null;
-  } else if (state.useSameBackground) {
-    currentBackgroundId = state.selectedBackground;
-  } else {
-    // Get background for current photo index
-    currentBackgroundId = state.selectedBackgrounds[state.currentPhotoIndex]?.id || null;
-  }
+async function createBackgroundScreen() {
+  const { themes, backgrounds } = await loadBackgrounds();
 
-  // Helper function for comparing IDs (handles string/number comparison)
-  const isSelectedBg = (bgId) => {
-    if (currentBackgroundId == null || bgId == null) return false;
-    return String(currentBackgroundId) === String(bgId);
-  };
+  const theme = themes.find(t => t.tab_name === state.backgroundCategory) || themes[0];
+  const photoIndex = getPhotoIndex();
+  const chosen = getBackground(photoIndex);
+  const isPerPhoto = state.photoQuantity > 1 && !state.useSameBackground;
+  const features = state.config?.features || {};
+  const custom = state.aiCustomSelected;
+  // While AI makes a picture, and once it's there, a phone shows only that
+  const isPainting = custom && isAIMode() && (state.isGenerating || !!state.aiGeneratedImages[photoIndex]);
 
-  // Check if all photos have backgrounds selected (for multi-photo mode)
-  // ONLY count backgrounds that have been selected via "Use This", NOT prompts that are just entered
-  const totalSelected = state.selectedBackgrounds.length;
-  const allBackgroundsSelected = state.useSameBackground || totalSelected === state.photoQuantity;
+  let question = 'Choose a background';
+  if (isPerPhoto) question = `Background for photo ${photoIndex + 1} of ${state.photoQuantity}`;
+  if (state.useSameBackground) question = 'Background for all photos';
 
-  // Title varies based on whether selecting for one photo or multiple
-  let headerTitle = 'Choose Background';
-  if (!state.useSameBackground && state.photoQuantity > 1) {
-    headerTitle = `Photo ${state.currentPhotoIndex + 1} of ${state.photoQuantity}`;
-  }
+  return createStep(isPerPhoto ? `Photo ${photoIndex + 1} of ${state.photoQuantity}` : 'Choose background', `
+    <main class="step step--background ${isPainting ? 'step--painting' : ''}">
+      <h1 class="step__question" tabindex="-1">${question}</h1>
 
-  return `
-    <div class="screen">
-      <!-- IMPROVED HEADER: Larger touch targets (MO1) -->
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); text-align: center;">
-          <div style="font-size: 24px; font-weight: 700;">${headerTitle}</div>
-          ${!state.useSameBackground && state.photoQuantity > 1 ? `<div style="font-size: 14px; color: var(--color-gray-600); margin-top: 4px;">Choose background for this photo</div>` : ''}
-        </div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
+      <!-- Tabs from the settings, plus the custom one if it's switched on -->
+      <div class="tabs" role="group" aria-label="Kinds of backgrounds">
+        ${themes.map(t => `
+          <button class="tab category-tab" id="tab-${t.id}" data-category="${escapeHtml(t.tab_name)}"
+                  aria-pressed="${!custom && t === theme}">${escapeHtml(t.tab_name)}</button>
+        `).join('')}
+        ${features.customBackground || features.aiCustom ? `
+          <button class="tab tab--own category-tab" id="tab-custom" data-category="ai-custom" aria-pressed="${custom}">${features.aiCustom ? 'Your own idea, made by AI' : 'Custom'}</button>
+        ` : ''}
+      </div>
 
-      <main style="flex: 1; display: flex; flex-direction: column; padding: 0; overflow: hidden; max-height: calc(100vh - 80px - 50px);">
-        <!-- TABS - DYNAMIC FROM DATABASE + AI CUSTOM -->
-        <div style="display: flex; gap: 8px; padding: 10px 12px; background: var(--color-gray-100); border-bottom: 2px solid var(--color-border); overflow-x: auto;">
-          ${themes.map(theme => `
-            <button class="category-tab ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'category-tab--active' : ''}" data-category="${theme.tab_name}"
-                    style="flex: 1; padding: 16px 20px; border-radius: var(--radius-sm); font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
-                    background: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'var(--gradient-primary)' : 'white'};
-                    color: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'white' : 'var(--color-gray-700)'};
-                    box-shadow: ${!state.aiCustomSelected && selectedTheme === theme.tab_name ? 'var(--shadow-md)' : 'var(--shadow-sm)'}; min-height: 60px; min-width: 120px;">
-              ${theme.tab_name}
-            </button>
-          `).join('')}
-          <!-- CUSTOM TAB (show if EITHER customBackground OR aiCustom is enabled) -->
-          ${(state.config?.features?.customBackground || state.config?.features?.aiCustom) ? `
-            <button class="category-tab ${state.aiCustomSelected ? 'category-tab--active' : ''}" data-category="ai-custom"
-                    style="flex: 1; padding: 16px 20px; border-radius: var(--radius-sm); font-size: 18px; font-weight: 700; border: none; cursor: pointer; transition: all 0.2s;
-                    background: ${state.aiCustomSelected ? 'var(--gradient-primary)' : 'white'};
-                    color: ${state.aiCustomSelected ? 'white' : 'var(--color-gray-700)'};
-                    box-shadow: ${state.aiCustomSelected ? 'var(--shadow-md)' : 'var(--shadow-sm)'}; min-height: 60px; min-width: 120px;">
-              Custom
-            </button>
-          ` : ''}
-        </div>
-
-        <!-- MAIN CONTENT AREA - LARGER PREVIEW, SMALLER GRID -->
-        <div style="flex: 1; display: grid; grid-template-columns: 1fr 700px; gap: 16px; padding: 12px; overflow: hidden;">
-          ${state.aiCustomSelected ? `
-            <!-- CUSTOM MODE: LEFT = Mode Selector + Textarea + Keyboard/Generate Button -->
-            <div style="display: flex; flex-direction: column; gap: 8px; overflow: hidden; padding-bottom: 20px;">
-              <!-- Scrollable top section -->
-              <div style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 8px; padding-left: 6px; min-height: 0;">
-                ${(() => {
-                  const hasCustom = state.config?.features?.customBackground;
-                  const hasAI = state.config?.features?.aiCustom;
-
-                  // ALWAYS show header section with consistent height (60px)
-                  if (hasCustom && hasAI) {
-                    // Both enabled: show mode selector buttons
-                    return `
-                      <div style="background: white; border: 2px solid var(--color-border); border-radius: 8px; padding: 12px; display: flex; gap: 8px; min-height: 60px;">
-                        <button id="customModeManual"
-                                style="flex: 1; padding: 12px; border-radius: 6px; border: 2px solid ${state.customMode === 'manual' ? 'var(--color-primary)' : 'var(--color-border)'};
-                                background: ${state.customMode === 'manual' ? 'var(--color-primary)' : 'white'};
-                                color: ${state.customMode === 'manual' ? 'white' : 'var(--color-gray-700)'};
-                                font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.2s;">
-                          👤 Manual Custom<br><span style="font-size: 11px; opacity: 0.8;">Photographer creates</span>
-                        </button>
-                        <button id="customModeAI"
-                                style="flex: 1; padding: 12px; border-radius: 6px; border: 2px solid ${state.customMode === 'ai' ? 'var(--color-primary)' : 'var(--color-border)'};
-                                background: ${state.customMode === 'ai' ? 'var(--color-primary)' : 'white'};
-                                color: ${state.customMode === 'ai' ? 'white' : 'var(--color-gray-700)'};
-                                font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.2s;">
-                          ✨ AI Generated<br><span style="font-size: 11px; opacity: 0.8;">Automatic creation</span>
-                        </button>
-                      </div>
-                    `;
-                  } else {
-                    // Only one feature enabled: show title banner
-                    const isAIMode = hasAI && !hasCustom;
-                    const icon = isAIMode ? '✨' : '👤';
-                    const title = isAIMode ? 'AI Generated Background' : 'Manual Custom Background';
-                    const subtitle = isAIMode ? 'Describe what you want AI to create' : 'Describe for photographer to create';
-
-                    return `
-                      <div style="background: ${isAIMode ? 'var(--gradient-primary)' : 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)'};
-                                  border-radius: 8px; padding: 16px; text-align: center; min-height: 60px; display: flex; flex-direction: column; justify-content: center;">
-                        <div style="font-size: 18px; font-weight: 700; color: white; margin-bottom: 4px;">
-                          ${icon} ${title}
-                        </div>
-                        <div style="font-size: 12px; color: rgba(255,255,255,0.9);">
-                          ${subtitle}
-                        </div>
-                      </div>
-                    `;
-                  }
-                })()}
-
-                <!-- Textarea with Clear Button -->
-                <div style="position: relative; flex: 1; display: flex; flex-direction: column;">
-                  <textarea
-                    id="aiPromptInput"
-                    placeholder="${(() => {
-                      const hasCustom = state.config?.features?.customBackground;
-                      const hasAI = state.config?.features?.aiCustom;
-                      if (!hasCustom && hasAI) return 'Describe what you want AI to generate... (e.g., sunset beach, mountain landscape, city skyline at night)';
-                      if (hasCustom && !hasAI) return 'Describe your desired background for the photographer... (e.g., sunset beach, mountain landscape, city skyline at night)';
-                      if (state.customMode === 'ai') return 'Describe what you want AI to generate... (e.g., sunset beach, mountain landscape, city skyline at night)';
-                      return 'Describe your desired background for the photographer... (e.g., sunset beach, mountain landscape, city skyline at night)';
-                    })()}"
-                    style="width: 100%; min-height: 80px; max-height: 160px; padding: 16px; padding-right: 60px; font-size: 16px; border: 2px solid var(--color-border); border-radius: 8px; resize: none; font-family: inherit; line-height: 1.5;"
-                  >${state.aiPrompts[state.currentPhotoIndex] || ''}</textarea>
-                  ${state.aiPrompts[state.currentPhotoIndex] ? `
-                    <button id="clearPromptBtn" style="position: absolute; top: 12px; right: 12px; padding: 8px 12px; border-radius: 6px; background: var(--color-error); color: white; border: none; font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-md); transition: all 0.2s; font-weight: bold;">
-                      Clear
-                    </button>
-                  ` : ''}
-                </div>
-
-                <!-- Fixed position instructional text (always present, conditionally visible) -->
-                <div style="min-height: ${state.aiGeneratedImages[state.currentPhotoIndex] ? '52px' : '0'}; transition: min-height 0.2s;">
-                  ${state.aiGeneratedImages[state.currentPhotoIndex] ? `
-                    <div style="background: var(--gradient-primary); border-radius: 8px; padding: 10px; text-align: center;">
-                      <div style="font-size: 13px; font-weight: 600; color: white;">
-                        💡 Want a different image? Type a new prompt above and click Regenerate
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-
-                <!-- Photo counter (for multi-photo mode) -->
-                ${!state.useSameBackground && state.photoQuantity > 1 ? `
-                  <div style="background: white; border: 2px solid var(--color-primary); border-radius: 8px; padding: 12px; text-align: center;">
-                    <div style="font-size: 16px; font-weight: 700; color: var(--color-primary);">
-                      Photo ${state.currentPhotoIndex + 1} of ${state.photoQuantity}
-                    </div>
-                  </div>
-                ` : ''}
-              </div>
-
-              <!-- Keyboard (always show for typing, at bottom) -->
-              <div style="flex-shrink: 0;">
-                ${createKeyboard('aiPromptInput')}
-              </div>
-            </div>
-          ` : `
-            <!-- REGULAR MODE: LEFT = Background Grid (4 columns, smaller thumbnails) -->
-            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; overflow-y: auto; align-content: start; padding-right: 8px;">
-              ${filteredBackgrounds.length > 0 ? filteredBackgrounds.map(bg => `
-              <button class="background-btn ${isSelectedBg(bg.id) ? 'bg-selected' : ''}"
-                      data-id="${bg.id}" data-name="${bg.display_name || bg.filename}"
-                      style="position: relative; border-radius: 8px; overflow: hidden; cursor: pointer;
-                      aspect-ratio: 4/3; min-height: 110px;
-                      border: ${isSelectedBg(bg.id) ? '4px solid var(--color-success)' : '3px solid var(--color-border)'};
-                      background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%); background-size: 200% 100%; animation: shimmer 2s infinite;
-                      transition: all 0.2s;
-                      box-shadow: ${isSelectedBg(bg.id) ? '0 0 0 4px rgba(16,185,129,0.3), var(--shadow-lg)' : 'var(--shadow-md)'};">
-                <!-- Background Image (optimized loading) -->
-                <img src="/public/backgrounds/${bg.filename}"
-                     loading="eager"
-                     decoding="async"
-                     style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; will-change: opacity;"
-                     onload="this.style.opacity='1'">
-                ${isSelectedBg(bg.id) ? '<div style="position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; color: white; font-weight: bold; box-shadow: 0 2px 8px rgba(0,0,0,0.4);">✓</div>' : ''}
-                <!-- Background Name Label (inside, at bottom) -->
-                <div style="position: absolute; bottom: 0; left: 0; right: 0; padding: 8px 6px; font-size: 14px; font-weight: 600; color: white; text-align: center; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 4px rgba(0,0,0,0.5); filter: drop-shadow(0 2px 3px rgba(0,0,0,0.6)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                  ${bg.display_name || bg.filename}
-                </div>
+      ${custom ? createCustomPanel(photoIndex) : `
+        <div class="backgrounds" id="backgroundGrid" data-keep-scroll>
+          ${backgrounds.filter(bg => bg.theme_id === theme.id).map(bg => {
+            const name = bg.display_name || bg.filename;
+            return `
+              <button class="background-btn" id="background-${bg.id}" data-id="${bg.id}" data-name="${escapeHtml(name)}"
+                      aria-pressed="${String(chosen?.id) === String(bg.id)}">
+                <img class="background-btn__photo" src="./public/backgrounds/small/${encodeURIComponent(bg.filename)}"
+                     data-full="${encodeURIComponent(bg.filename)}" alt="">
+                <span class="background-btn__check">${icon('check')}</span>
+                <span class="background-btn__name">${escapeHtml(name)}</span>
               </button>
-              `).join('') : `
-                <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--color-gray-600);">
-                  <div style="font-size: 48px; margin-bottom: 16px;">📷</div>
-                  <div style="font-size: 18px; font-weight: 600;">No backgrounds available</div>
-                  <div style="font-size: 14px; margin-top: 8px;">Go to Operator Settings to upload backgrounds for this theme</div>
-                </div>
-              `}
+            `;
+          }).join('') || `
+            <div class="backgrounds__empty">
+              <p><strong>No backgrounds in this group yet</strong></p>
+              <p>The operator can add some in the settings.</p>
             </div>
           `}
-
-          <!-- RIGHT: Preview & Actions (LARGER) -->
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            <!-- Extra Large Preview - Dynamically sized based on if checkbox/progress is shown -->
-            <div class="background-preview-area" style="flex: 1; min-height: 380px; max-height: ${state.photoQuantity > 1 ? '600px' : '720px'};">
-              ${(() => {
-                // PRIORITY: Show loading state if AI is currently generating (across ALL tabs)
-                if (state.isGenerating) {
-                  const currentPrompt = state.aiPrompts[state.generatingForPhotoIndex] || 'your background';
-                  return `
-                    <div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
-                      <div style="font-size: 64px; margin-bottom: 20px; animation: pulse 2s ease-in-out infinite;">✨</div>
-                      <div style="font-size: 24px; font-weight: bold; color: white; margin-bottom: 16px;">Generating Your AI Background...</div>
-                      <div style="font-size: 16px; color: rgba(255,255,255,0.9); margin-bottom: 24px; max-width: 400px; line-height: 1.5;">
-                        Creating: "${currentPrompt}"
-                      </div>
-                      <div style="width: 60%; height: 6px; background: rgba(255,255,255,0.3); border-radius: 3px; overflow: hidden;">
-                        <div style="width: 100%; height: 100%; background: white; border-radius: 3px; animation: loading 2s ease-in-out infinite;"></div>
-                      </div>
-                      <div style="font-size: 13px; color: rgba(255,255,255,0.7); margin-top: 16px;">This usually takes 15-20 seconds</div>
-                    </div>
-                    <style>
-                      @keyframes pulse {
-                        0%, 100% { transform: scale(1); opacity: 1; }
-                        50% { transform: scale(1.1); opacity: 0.8; }
-                      }
-                      @keyframes loading {
-                        0% { transform: translateX(-100%); }
-                        100% { transform: translateX(100%); }
-                      }
-                    </style>
-                  `;
-                }
-
-                // If not generating, show content based on current tab
-                return state.aiCustomSelected ? (() => {
-                  // Check if AI image already generated for this photo
-                  const aiImage = state.aiGeneratedImages[state.currentPhotoIndex];
-                  if (aiImage && aiImage.base64) {
-                  // Show generated image (buttons are now at the bottom, not in preview)
-                  return `
-                    <div style="width: 100%; height: 100%; position: relative; border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--shadow-lg);">
-                      <img src="${aiImage.base64}" style="width: 100%; height: 100%; object-fit: cover;" alt="Generated background">
-                      <div style="position: absolute; top: 12px; right: 12px; background: rgba(0,0,0,0.7); color: white; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 600;">
-                        ✨ AI Generated
-                      </div>
-                    </div>
-                  `;
-                }
-
-                // No generated image yet - show placeholder
-                return `<div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
-                  <div>
-                    ${(() => {
-                      const hasCustom = state.config?.features?.customBackground;
-                      const hasAI = state.config?.features?.aiCustom;
-                      const isAIMode = (hasAI && !hasCustom) || (hasAI && state.customMode === 'ai');
-                      const icon = isAIMode ? '✨' : '👤';
-                      const title = isAIMode ? 'AI Generated Background' : 'Custom Background Request';
-
-                      if (state.aiPrompts[state.currentPhotoIndex]) {
-                        return `
-                          <div style="font-size: 48px; margin-bottom: 16px;">${icon}</div>
-                          <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">${title}</div>
-                          <div style="font-size: 16px; color: rgba(255,255,255,0.95); line-height: 1.6; max-width: 500px; margin-bottom: 12px; padding: 16px; background: rgba(0,0,0,0.2); border-radius: 8px;">
-                            "${state.aiPrompts[state.currentPhotoIndex]}"
-                          </div>
-                          <div style="font-size: 13px; color: rgba(255,255,255,0.8); line-height: 1.4;">
-                            ${isAIMode ?
-                              'Click "Generate AI Background" to create this image automatically' :
-                              'Your custom background will be created by our photographer based on this description'}
-                          </div>
-                        `;
-                      } else {
-                        return `
-                          <div style="font-size: 48px; margin-bottom: 16px;">${icon}</div>
-                          <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">${title}</div>
-                          <div style="font-size: 14px; color: rgba(255,255,255,0.9); line-height: 1.5; max-width: 500px;">
-                            ${isAIMode ?
-                              'Describe what you want AI to generate in the text box below.<br>Images will be created automatically!' :
-                              'Describe your desired background in the text box below.<br>Our photographer will create it for your photos.'}
-                          </div>
-                        `;
-                      }
-                    })()}
-                  </div>
-                </div>`;
-              })() : currentBackgroundId && currentBackgroundId !== 'custom' ? (() => {
-                const selectedBg = backgrounds.find(bg => String(bg.id) === String(currentBackgroundId));
-                return selectedBg ? `
-                  <div style="width: 100%; height: 100%; position: relative; border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--shadow-lg);">
-                    <img src="/public/backgrounds/${selectedBg.filename}" loading="eager" decoding="async" style="width: 100%; height: 100%; object-fit: cover; will-change: auto;">
-                  </div>
-                ` : '';
-              })() : currentBackgroundId === 'custom' ? `
-                <div style="width: 100%; height: 100%; background: var(--gradient-secondary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 20px; box-shadow: var(--shadow-lg);">
-                  <div>
-                    <div style="font-size: 40px; margin-bottom: 8px;">★</div>
-                    <div style="font-size: 18px; font-weight: bold; color: white; margin-bottom: 4px;">CUSTOM</div>
-                    <div style="font-size: 12px; color: rgba(255,255,255,0.9);">Tell photographer</div>
-                  </div>
-                </div>
-              ` : `
-                <div style="width: 100%; height: 100%; background: var(--color-gray-100); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; border: 2px dashed var(--color-border);">
-                  <div style="color: var(--color-gray-400); font-size: 14px; text-align: center;">
-                    Select a<br>background
-                  </div>
-                </div>
-              `;
-              })()}
-            </div>
-
-            <!-- Checkbox OR Progress Indicator (Combined Component for Multi-Photo) -->
-            ${state.photoQuantity > 1 ? `
-              <div style="background: white; border: 2px solid var(--color-border); border-radius: 12px; padding: 16px; min-height: 110px; display: flex; align-items: center;">
-                ${state.useSameBackground ? `
-                  <!-- Checkbox Mode: Same background for all -->
-                  <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; width: 100%;">
-                    <input type="checkbox" id="sameBackgroundCheckbox" checked
-                           style="width: 28px; height: 28px; cursor: pointer; flex-shrink: 0;">
-                    <div style="flex: 1;">
-                      <div style="font-size: 16px; font-weight: 700; color: var(--color-gray-900); margin-bottom: 4px;">Use same background for all photos</div>
-                      <div style="font-size: 12px; color: var(--color-gray-600);">Uncheck to choose a different background for each photo</div>
-                    </div>
-                  </label>
-                ` : `
-                  <!-- Progress Mode: Different background per photo -->
-                  <div style="display: flex; align-items: center; gap: 12px; width: 100%;">
-                    <div style="flex: 1;">
-                      <!-- Checkbox (unchecked) -->
-                      <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; margin-bottom: 12px;">
-                        <input type="checkbox" id="sameBackgroundCheckbox"
-                               style="width: 22px; height: 22px; cursor: pointer; flex-shrink: 0;">
-                        <div style="font-size: 13px; font-weight: 600; color: var(--color-gray-700);">
-                          Use same background for all
-                        </div>
-                      </label>
-
-                      <!-- Progress Dots -->
-                      <div style="display: flex; gap: 6px; margin-bottom: 8px;">
-                        ${Array.from({length: state.photoQuantity}, (_, i) => {
-                          const hasBackground = state.selectedBackgrounds[i] !== undefined;
-                          const isCurrent = i === state.currentPhotoIndex;
-                          return `<div style="flex: 1; height: 8px; background: ${hasBackground ? 'var(--color-success)' : (isCurrent ? 'var(--color-primary)' : 'var(--color-gray-300)')}; border-radius: 4px; ${isCurrent ? 'box-shadow: 0 0 0 2px var(--color-primary-light);' : ''}"></div>`;
-                        }).join('')}
-                      </div>
-                      <div style="font-size: 13px; color: var(--color-gray-600);">
-                        ${state.selectedBackgrounds.length} of ${state.photoQuantity} backgrounds selected
-                      </div>
-                    </div>
-
-                    <!-- Undo Button -->
-                    <button class="btn btn--outline btn--small" id="clearBackgroundBtn" ${state.currentPhotoIndex === 0 ? 'disabled' : ''}
-                            style="flex-shrink: 0; height: 70px; padding: 0 16px; font-size: 14px; font-weight: 600; border: 2px solid var(--color-error); color: var(--color-error); white-space: nowrap; ${state.currentPhotoIndex === 0 ? 'opacity: 0.4; cursor: not-allowed;' : ''}">
-                      ↺ Undo
-                    </button>
-                  </div>
-                `}
-              </div>
-            ` : ''}
-
-            <!-- Continue Button OR Use This/Regenerate Buttons -->
-            ${(() => {
-              const hasAI = state.config?.features?.aiCustom;
-              const hasCustom = state.config?.features?.customBackground;
-              const isAIMode = state.aiCustomSelected && ((hasAI && !hasCustom) || (hasAI && state.customMode === 'ai'));
-              const aiImageGenerated = isAIMode && state.aiGeneratedImages[state.currentPhotoIndex];
-
-              // If AI image is generated, show "Use This" and "Regenerate" buttons
-              if (aiImageGenerated) {
-                return `
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                    <button class="btn btn--outline" id="regenerateMainBtn" style="height: 85px; font-size: 18px; font-weight: bold; border: 3px solid var(--color-primary); box-shadow: var(--shadow-lg);">
-                      🔄 Regenerate
-                    </button>
-                    <button class="btn btn--gradient-success btn--large" id="useThisMainBtn" style="height: 85px; font-size: 18px; font-weight: bold; box-shadow: var(--shadow-lg);">
-                      ✓ Use This
-                    </button>
-                  </div>
-                `;
-              }
-
-              // Otherwise, show the regular Continue button
-              return `
-                <button class="btn btn--gradient-success btn--large" id="nextBtn" ${!currentBackgroundId || state.isGenerating ? 'disabled' : ''}
-                        style="width: 100%; height: 85px; font-size: 18px; font-weight: bold; box-shadow: var(--shadow-lg); ${state.isGenerating ? 'opacity: 0.7; cursor: wait;' : ''}">
-                  ${(() => {
-                    // Show loading state if currently generating
-                    if (state.isGenerating) {
-                      return '⏳ GENERATING...';
-                    }
-
-                    if (isAIMode) {
-                      // AI mode - show Generate text
-                      if (!state.useSameBackground && state.photoQuantity > 1 && state.currentPhotoIndex < state.photoQuantity - 1) {
-                        return '✨ GENERATE NEXT PHOTO →';
-                      } else {
-                        return allBackgroundsSelected ? '✨ GENERATE & CONTINUE →' : 'ENTER PROMPT';
-                      }
-                    } else {
-                      // Regular or manual custom mode
-                      if (!state.useSameBackground && state.photoQuantity > 1 && state.currentPhotoIndex < state.photoQuantity - 1) {
-                        return 'NEXT PHOTO →';
-                      } else {
-                        return allBackgroundsSelected ? 'CONTINUE →' : 'SELECT BACKGROUND';
-                      }
-                    }
-                  })()}
-                </button>
-              `;
-            })()}
-          </div>
         </div>
-      </main>
+      `}
 
-      ${createProgressBar(2, state.totalSteps)}
-    </div>
-  `;
+      <div class="background-preview" id="backgroundPreview">
+        ${custom ? createCustomPreview(photoIndex) : createPhotoPreview(chosen, backgrounds)}
+      </div>
+
+      ${state.photoQuantity > 1 ? createSameBackgroundBox() : ''}
+
+      <div class="actions">${createBackgroundButtons(chosen, isPerPhoto)}</div>
+    </main>
+  `, isPerPhoto ? 'Choose background for this photo' : '');
 }
 
-// ============================================
-// SCREEN 4: PARTY SIZE - REDESIGNED
-// ============================================
-function createPartySizeScreen() {
+/** The chosen photo, big. Phones don't show it, and with "lazy" they don't load it either. */
+function createPhotoPreview(chosen, backgrounds) {
+  const photo = chosen && backgrounds.find(bg => String(bg.id) === String(chosen.id));
+  return photo
+    ? `<img class="background-preview__photo" src="./public/backgrounds/${encodeURIComponent(photo.filename)}" alt="${escapeHtml(chosen.name)}" loading="lazy">`
+    : '<p class="background-preview__empty">Your background shows up here</p>';
+}
+
+/** With more than one photo: the same background for all, or how many are done */
+function createSameBackgroundBox() {
+  const done = state.selectedBackgrounds.filter(Boolean).length;
+
   return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Party Size</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; max-height: calc(100vh - 80px - 50px);">
-        <h1 style="font-size: 36px; font-weight: 900; margin-bottom: 24px; text-align: center; color: var(--color-gray-900);">How many people?</h1>
-
-        <div style="width: 100%; max-width: 900px;">
-          <!-- Number Grid -->
-          <div style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px;">
-            ${[1,2,3,4,5,6,7,8,9,10].map(num => `
-              <button class="party-size-btn" data-size="${num}"
-                      style="height: 100px; border-radius: 12px; border: 3px solid ${state.partySize === num ? 'var(--color-success)' : 'var(--color-border)'};
-                      background: ${state.partySize === num ? 'var(--gradient-success)' : 'white'}; color: ${state.partySize === num ? 'white' : 'var(--color-gray-700)'};
-                      font-size: 40px; font-weight: bold; cursor: pointer; transition: all 0.2s; box-shadow: ${state.partySize === num ? '0 0 0 4px rgba(16,185,129,0.3), var(--shadow-lg)' : 'var(--shadow-sm)'};
-                      display: flex; align-items: center; justify-content: center;">
-                ${num}
-              </button>
+    <div class="same-background">
+      <label class="check">
+        <input type="checkbox" class="check__box" id="sameBackgroundCheckbox" ${state.useSameBackground ? 'checked' : ''} ${state.isGenerating ? 'disabled' : ''}>
+        <span>Same background for all ${state.photoQuantity} photos</span>
+      </label>
+      ${state.useSameBackground ? '' : `
+        <div class="same-background__progress">
+          <div class="same-background__bars" aria-hidden="true">
+            ${Array.from({ length: state.photoQuantity }, (_, i) => `
+              <span class="same-background__bar ${getBackground(i) ? 'same-background__bar--done' : ''} ${i === state.currentPhotoIndex ? 'same-background__bar--current' : ''}"></span>
             `).join('')}
           </div>
-
-          <!-- 10+ Button -->
-          <button class="party-size-btn" data-size="11"
-                  style="width: 100%; height: 80px; border-radius: 12px; margin-bottom: 16px; border: 3px solid ${state.partySize > 10 ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.partySize > 10 ? 'var(--gradient-success)' : 'white'}; color: ${state.partySize > 10 ? 'white' : 'var(--color-gray-700)'};
-                  font-size: 28px; font-weight: bold; cursor: pointer; transition: all 0.2s; box-shadow: ${state.partySize > 10 ? '0 0 0 4px rgba(16,185,129,0.3), var(--shadow-lg)' : 'var(--shadow-sm)'};">
-            10+ People
-          </button>
-
-          <!-- Continue Button -->
-          <button class="btn btn--gradient-primary btn--large" id="nextBtn" style="width: 100%; height: 60px; font-size: 18px; font-weight: bold; box-shadow: var(--shadow-lg);">
-            CONTINUE →
-          </button>
+          <p>${done} of ${state.photoQuantity} chosen</p>
         </div>
-      </main>
-
-      ${createProgressBar(3, state.totalSteps)}
+        <button class="btn btn--undo" id="clearBackgroundBtn" ${state.currentPhotoIndex === 0 || state.isGenerating ? 'disabled' : ''}>${icon('undo')} Undo</button>
+      `}
     </div>
   `;
 }
 
-// ============================================
-// SCREEN 5: DELIVERY METHOD - REDESIGNED
-// ============================================
-function createDeliveryScreen() {
-  const config = state.config;
-  const isFree = config?.features?.freeMode === true || config?.features?.freeMode === 1;
+/** The button below: next photo, continue, or make an image */
+function createBackgroundButtons(chosen, isPerPhoto) {
+  const isLast = !isPerPhoto || state.currentPhotoIndex === state.photoQuantity - 1;
+  const nextLabel = isLast ? 'Continue' : 'Next photo';
 
-  // Check which delivery methods are enabled
-  const printsEnabled = config?.features?.prints === true || config?.features?.prints === 1;
-  const emailEnabled = config?.features?.email === true || config?.features?.email === 1;
-
-  // Auto-select if only one option is available
-  if (printsEnabled && !emailEnabled && !state.deliveryMethod) {
-    state.deliveryMethod = 'print';
-  } else if (!printsEnabled && emailEnabled && !state.deliveryMethod) {
-    state.deliveryMethod = 'email';
+  if (state.aiCustomSelected) {
+    const hasPrompt = !!state.aiPrompts[getPhotoIndex()]?.trim();
+    if (state.isGenerating) return createNextButton('Making the picture', true, 'success');
+    if (isAIMode() && state.aiGeneratedImages[getPhotoIndex()]) {
+      return `
+        <button class="btn btn--outline btn--next" id="anotherIdeaBtn">Another idea</button>
+        <button class="btn btn--gradient-success btn--next" id="useThisMainBtn">${icon('check')} Use this</button>
+      `;
+    }
+    if (isAIMode()) return createNextButton(hasPrompt ? 'Make the picture' : 'Pick an idea', !hasPrompt, 'success');
+    return createNextButton(hasPrompt ? nextLabel : 'Describe a background', !hasPrompt, 'success');
   }
 
-  // Calculate pricing ranges for display (MO6) - MULTIPLY print prices by photo quantity
-  const basePrintMin = isFree ? 0 : (config?.printPricing?.[1] || 10);
-  const basePrintMax = isFree ? 0 : (config?.printPricing?.[8] || 45);
-  const printMin = basePrintMin * state.photoQuantity;
-  const printMax = basePrintMax * state.photoQuantity;
-  const emailBase = isFree ? 0 : (config?.emailPricing?.[1] || 10);
-  const emailMax = isFree ? 0 : (emailBase + 7); // Base + 7 additional emails (max 8 total) (email doesn't multiply)
-  const bothMin = printMin + emailBase;
-  const bothMax = printMax + emailMax;
+  return createNextButton(chosen ? nextLabel : 'Choose a background', !chosen, 'success');
+}
+
+// ============================================
+// SCREEN 4B: CUSTOM BACKGROUND (off by default)
+// ============================================
+/** Is the custom background made by AI, or by the photographer? */
+function isAIMode() {
+  const features = state.config?.features || {};
+  return !!features.aiCustom && (!features.customBackground || state.customMode === 'ai');
+}
+
+function createCustomPanel(photoIndex) {
+  const features = state.config?.features || {};
+  const prompt = state.aiPrompts[photoIndex] || '';
+  const off = state.isGenerating ? 'disabled' : '';
 
   return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Delivery Method</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; max-height: calc(100vh - 80px - 50px);">
-        <h1 style="font-size: 36px; font-weight: 900; margin-bottom: 24px; text-align: center; color: var(--color-gray-900);">How would you like your photos?</h1>
-
-        <div style="display: grid; grid-template-columns: repeat(${(printsEnabled && emailEnabled) ? 3 : ((printsEnabled || emailEnabled) ? 1 : 2)}, 1fr); gap: 20px; width: 100%; max-width: 1200px; margin-bottom: 20px;">
-          ${printsEnabled ? `
-          <!-- PRINT OPTION -->
-          <button class="delivery-btn" data-method="print"
-                  style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'print' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'print' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
-                  box-shadow: ${state.deliveryMethod === 'print' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
-                  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <img src="/public/icons/printed.png" alt="Print delivery" style="width: 80px; height: 80px; margin-bottom: 24px; filter: ${state.deliveryMethod === 'print' ? 'brightness(0) invert(1)' : 'none'};" />
-            <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'print' ? 'white' : 'var(--color-gray-900)'};">PRINTED</div>
-            <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'print' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
-              Professional 4x6 glossy prints ready to take home tonight
-            </div>
-            <div style="font-size: 22px; font-weight: bold; color: ${state.deliveryMethod === 'print' ? 'white' : 'var(--color-success)'};">
-              $${printMin.toFixed(2)} - $${printMax.toFixed(2)}
-            </div>
-          </button>
-          ` : ''}
-
-          ${emailEnabled ? `
-          <!-- EMAIL OPTION -->
-          <button class="delivery-btn" data-method="email"
-                  style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'email' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'email' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
-                  box-shadow: ${state.deliveryMethod === 'email' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
-                  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <img src="/public/icons/email.png" alt="Email delivery" style="width: 90px; height: 90px; margin-bottom: 20px; filter: ${state.deliveryMethod === 'email' ? 'brightness(0) invert(1)' : 'none'};" />
-            <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'email' ? 'white' : 'var(--color-gray-900)'};">EMAIL</div>
-            <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'email' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
-              High-resolution digital photos delivered instantly to your inbox. Easy to share!
-            </div>
-            <div style="font-size: 22px; font-weight: bold; color: ${state.deliveryMethod === 'email' ? 'white' : 'var(--color-success)'};">
-              $${emailBase.toFixed(2)} - $${emailMax.toFixed(2)}
-            </div>
-          </button>
-          ` : ''}
-
-          ${(printsEnabled && emailEnabled) ? `
-          <!-- BOTH OPTION (BEST VALUE) -->
-          <button class="delivery-btn" data-method="both"
-                  style="height: 360px; border-radius: 16px; border: 4px solid ${state.deliveryMethod === 'both' ? 'var(--color-success)' : 'var(--color-border)'};
-                  background: ${state.deliveryMethod === 'both' ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s; position: relative;
-                  box-shadow: ${state.deliveryMethod === 'both' ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-2xl)' : 'var(--shadow-md)'};
-                  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;">
-            <div style="position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: var(--color-accent); color: white; padding: 6px 16px; border-radius: var(--radius-lg); font-size: 12px; font-weight: bold; box-shadow: var(--shadow-lg);">⭐ BEST VALUE</div>
-            <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 16px;">
-              <img src="/public/icons/printed.png" alt="Print and email delivery" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
-              <div style="font-size: 24px; font-weight: bold; color: ${state.deliveryMethod === 'both' ? 'white' : 'var(--color-gray-700)'};">+</div>
-              <img src="/public/icons/email.png" alt="Print and email delivery" style="width: 60px; height: 60px; filter: ${state.deliveryMethod === 'both' ? 'brightness(0) invert(1)' : 'none'};" />
-            </div>
-            <div style="font-size: 32px; font-weight: 900; margin-bottom: 8px; color: ${state.deliveryMethod === 'both' ? 'white' : 'var(--color-gray-900)'};">BOTH</div>
-            <div style="font-size: 16px; line-height: 1.6; color: ${state.deliveryMethod === 'both' ? 'rgba(255,255,255,0.92)' : 'var(--color-gray-600)'}; margin-bottom: 20px; font-weight: 500; max-width: 280px;">
-              Get the best of both worlds with physical prints and digital copies. Maximum value!
-            </div>
-            <div style="font-size: 22px; font-weight: bold; color: ${state.deliveryMethod === 'both' ? 'white' : 'var(--color-success)'};">
-              $${bothMin.toFixed(2)} - $${bothMax.toFixed(2)}
-            </div>
-          </button>
-          ` : ''}
+    <div class="custom ${isAIMode() ? 'custom--ai' : ''}" id="customPanel" data-keep-scroll>
+      ${features.customBackground && features.aiCustom ? `
+        <div class="custom__modes" role="group" aria-label="Who makes the background">
+          <button class="choice" id="customModeManual" aria-pressed="${!isAIMode()}" ${off}>Made by the photographer</button>
+          <button class="choice" id="customModeAI" aria-pressed="${isAIMode()}" ${off}>Made by AI</button>
         </div>
-
-        <!-- Continue Button -->
-        <button class="btn btn--gradient-primary btn--large" id="nextBtn" ${!state.deliveryMethod ? 'disabled' : ''}
-                style="width: 100%; max-width: 600px; height: 64px; font-size: 19px; font-weight: bold; box-shadow: var(--shadow-lg);">
-          CONTINUE →
-        </button>
-      </main>
-
-      ${createProgressBar(4, state.totalSteps)}
+      ` : ''}
+      ${isAIMode() ? `
+        <p class="custom__problem" id="aiProblem" role="alert" tabindex="-1" ${state.aiError ? '' : 'hidden'}>${escapeHtml(state.aiError)}</p>
+        <h2 class="custom__label" id="ideasLabel">What should be behind you?</h2>
+        <div class="ideas" role="group" aria-labelledby="ideasLabel">
+          ${AI_IDEAS.map((idea, i) => `
+            <button class="idea" id="idea-${i}" aria-pressed="${prompt.trim() === idea}" ${off}>${escapeHtml(idea)}</button>
+          `).join('')}
+        </div>
+      ` : ''}
+      <div class="custom__row">
+        <label class="custom__label" for="aiPromptInput">${isAIMode() ? 'Or type your own idea' : 'Describe the background for the photographer'}</label>
+        <button class="btn btn--outline custom__clear" id="clearPromptBtn" ${off}>Clear</button>
+      </div>
+      <textarea class="input custom__text" id="aiPromptInput" maxlength="300" ${inputAttributes('text')} ${off}
+                placeholder="${isAIMode() ? 'A lighthouse in a storm' : 'For example: beach at sunset, mountains, city at night'}">${escapeHtml(prompt)}</textarea>
+      ${isAIMode() && state.isDemo ? `
+        <p class="demo-note"><strong>This demo isn't connected to an AI.</strong> The pictures for these six ideas were made with AI ahead of time.</p>
+      ` : ''}
+      ${createKeyboard()}
     </div>
   `;
 }
 
-// ============================================
-// SCREEN 6: QUANTITY SELECTION - REDESIGNED
-// ============================================
-function createQuantityScreen() {
-  const config = state.config;
-  const isFree = config?.features?.freeMode === true || config?.features?.freeMode === 1;
-  const isPrintSelected = state.deliveryMethod === 'print' || state.deliveryMethod === 'both';
-  const isEmailSelected = state.deliveryMethod === 'email' || state.deliveryMethod === 'both';
+function createCustomPreview(photoIndex) {
+  const prompt = state.aiPrompts[photoIndex]?.trim();
+  const picture = isAIMode() && state.aiGeneratedImages[photoIndex];
 
-  // Show prints quantity selection (allow re-selection even if already chosen)
-  if (isPrintSelected) {
+  if (isAIMode() && state.isGenerating) return createPainting(prompt);
+  if (picture) {
     return `
-      <div class="screen">
-        <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-          <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-          <div style="font-size: 24px; font-weight: 700;">Print Quantity</div>
-          <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-        </header>
-
-        <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; max-height: calc(100vh - 80px - 50px);">
-          <h1 style="font-size: 36px; font-weight: 900; margin-bottom: 24px; text-align: center; color: var(--color-gray-900);">How many prints?</h1>
-          ${state.photoQuantity > 1 ? `
-            <div style="background: linear-gradient(135deg, rgba(102, 126, 234, 0.1) 0%, rgba(118, 75, 162, 0.1) 100%); border-radius: 12px; padding: 20px; margin-bottom: 20px; text-align: center; max-width: 900px; width: 100%;">
-              <div style="font-size: 22px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 8px;">
-                📸 You're taking <span style="color: var(--color-primary); font-weight: 900;">${state.photoQuantity} photos</span>
-              </div>
-              <div style="font-size: 18px; font-weight: 600; color: var(--color-gray-600);">
-                ${isFree ? 'Select your quantity' : `Prices shown below will be multiplied by ${state.photoQuantity}`}
-              </div>
-            </div>
-          ` : ''}
-
-          <!-- Quantity Grid (With Value Indicators) -->
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; width: 100%; max-width: 900px; margin-bottom: 20px;">
-            ${[1,2,3,4,5,6,7,8].map((num) => {
-              const basePriceForQty = isFree ? 0 : (config?.printPricing?.[num] || (10 + (num-1) * 5));
-              const price = isFree ? 0 : (basePriceForQty * state.photoQuantity);
-              const perPrintPrice = isFree ? '0.00' : (basePriceForQty / num).toFixed(2);
-              const isSelected = state.printQuantity === num;
-              const basePrice = isFree ? 0 : (config?.printPricing?.[1] || 10);
-              const savings = isFree ? '0.00' : ((basePrice * num * state.photoQuantity) - price).toFixed(2);
-              const isBestValue = !isFree && num >= 5; // 5+ prints is best value (but not in free mode)
-
-              return `
-                <button class="quantity-btn" data-quantity="${num}" data-type="print"
-                        style="position: relative; height: ${state.photoQuantity > 1 ? '170px' : '140px'}; border-radius: 12px; border: 4px solid ${isSelected ? 'var(--color-success)' : 'var(--color-border)'};
-                        background: ${isSelected ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white'}; padding: 16px; cursor: pointer; transition: all 0.2s;
-                        box-shadow: ${isSelected ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
-                        display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                  ${isBestValue ? '<div style="position: absolute; top: -8px; left: 50%; transform: translateX(-50%); background: var(--color-accent); color: white; padding: 4px 12px; border-radius: 12px; font-size: 10px; font-weight: bold; box-shadow: var(--shadow-md); white-space: nowrap;">SAVE $' + savings + '</div>' : ''}
-                  <div style="font-size: 48px; font-weight: bold; line-height: 1; color: ${isSelected ? 'white' : 'var(--color-gray-900)'}; margin-bottom: 8px; text-shadow: ${isSelected ? '0 2px 8px rgba(0,0,0,0.3)' : 'none'};">${num}</div>
-                  <div style="width: 60%; height: 2px; background: ${isSelected ? 'rgba(255,255,255,0.5)' : 'var(--color-border)'}; margin-bottom: 8px;"></div>
-                  <div style="font-size: 28px; font-weight: 900; color: ${isSelected ? 'white' : 'var(--color-success)'}; line-height: 1; margin-bottom: 4px; text-shadow: ${isSelected ? '0 2px 10px rgba(0,0,0,0.4)' : 'none'};">$${(typeof price === 'number' ? price : 0).toFixed(2)}</div>
-                  <div style="font-size: 12px; font-weight: 600; color: ${isSelected ? 'white' : 'var(--color-gray-500)'}; text-shadow: ${isSelected ? '0 1px 4px rgba(0,0,0,0.3)' : 'none'};">$${perPrintPrice} each</div>
-                  ${state.photoQuantity > 1 ? `
-                    <div style="font-size: 11px; font-weight: 800; color: ${isSelected ? 'white' : 'var(--color-gray-400)'}; margin-top: 6px; text-align: center; line-height: 1.2; text-shadow: ${isSelected ? '0 1px 4px rgba(0,0,0,0.4)' : 'none'};">
-                      $${(typeof basePriceForQty === 'number' ? basePriceForQty : 0).toFixed(2)} × ${state.photoQuantity} photos
-                    </div>
-                  ` : ''}
-                </button>
-              `;
-            }).join('')}
-          </div>
-
-          <!-- Continue Button -->
-          <button class="btn btn--gradient-primary btn--large" id="nextBtn" ${!state.printQuantity ? 'disabled' : ''}
-                  style="width: 100%; max-width: 600px; height: 64px; font-size: 19px; font-weight: bold; box-shadow: var(--shadow-lg);">
-            CONTINUE →
-          </button>
-        </main>
-
-        ${createProgressBar(5, state.totalSteps)}
-        ${createPricePreviewBadge()}
-      </div>
+      <figure class="ai-picture">
+        <img class="background-preview__photo" src="${escapeHtml(picture.base64)}" alt="Picture made by AI: ${escapeHtml(picture.shows || prompt)}">
+        <img class="ai-picture__people" src="${EXAMPLE_GROUP}" alt="Three cartoon friends stand in front of it, where you would be">
+        <figcaption class="ai-picture__label">${picture.shows && picture.shows !== prompt ? `The closest picture in this demo: ${escapeHtml(picture.shows)}` : 'Made by AI'}</figcaption>
+      </figure>
     `;
   }
 
-  // Email-only delivery - this screen should never be shown in normal flow
-  // The goBack() function now skips this screen for email-only delivery
   return `
-    <div class="screen">
-      <main class="screen__body" style="display: flex; align-items: center; justify-content: center; min-height: 60vh;">
-        <div style="text-align: center;">
-          <div style="font-size: 48px; margin-bottom: 20px;">📧</div>
-          <h1 style="font-size: 28px; font-weight: bold;">Email delivery selected</h1>
-          <p style="font-size: 16px; color: var(--color-gray-600); margin-top: 12px;">No print quantity needed</p>
-        </div>
-      </main>
+    <div class="background-preview__custom" role="status">
+      <p class="background-preview__title">${isAIMode() ? 'Your picture shows up here' : 'Custom background'}</p>
+      ${prompt ? `<p class="background-preview__prompt">${escapeHtml(prompt)}</p>` : ''}
+      <p>${isAIMode() ? 'Give the AI an idea, and it makes a background for you.' : 'Our photographer makes this background for your photos.'}</p>
     </div>
   `;
 }
 
-// ============================================
-// SCREEN 7: EMAIL ENTRY - REDESIGNED
-// ============================================
-function createEmailScreen() {
-  // Ensure we have at least one email slot (C6: With unique ID)
-  if (state.emailAddresses.length === 0) {
-    state.emailAddresses = [{ id: generateEmailId(), value: '' }];
+const SQUARES = 96;
+
+/** What's to see while AI makes a picture: a canvas of flickering squares */
+function createPainting(prompt) {
+  return `
+    <div class="painting" id="painting">
+      <div class="painting__squares" aria-hidden="true">${'<i></i>'.repeat(SQUARES)}</div>
+      <div class="painting__text" role="status">
+        <p class="painting__title">Making your picture</p>
+        <p>${escapeHtml(prompt)}</p>
+        <p class="painting__wait">${state.isDemo ? 'This demo uses a picture AI made earlier.' : 'This can take up to a minute.'}</p>
+      </div>
+    </div>
+  `;
+}
+
+/** The finished picture comes out of the squares: they take its colors, and then they make way for it. */
+async function revealPicture(source) {
+  const painting = document.getElementById('painting');
+  if (!painting || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  const picture = new Image();
+  picture.src = source;
+  try {
+    await picture.decode();
+  } catch (error) {
+    return; // The preview shows it, or its description
   }
 
-  const config = state.config;
-  const isFree = config?.features?.freeMode === true || config?.features?.freeMode === 1;
-  const maxEmails = 8;
-  const canAddMore = state.emailAddresses.length < maxEmails;
+  const grid = painting.querySelector('.painting__squares');
+  const squares = [...grid.children];
+  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length; // 8 or 16, see style.css
+  const rows = SQUARES / columns;
+  try {
+    // First to a small copy, then to one dot for each square. In one step, some browsers skip most of the picture.
+    const small = Object.assign(document.createElement('canvas'), { width: columns * 8, height: rows * 8 });
+    const dots = Object.assign(document.createElement('canvas'), { width: columns, height: rows });
+    const box = painting.getBoundingClientRect();
+    const scale = Math.max(box.width / picture.naturalWidth, box.height / picture.naturalHeight);
+    const [width, height] = [box.width / scale, box.height / scale];
+    small.getContext('2d').drawImage(picture, (picture.naturalWidth - width) / 2, (picture.naturalHeight - height) * 0.6, width, height, 0, 0, small.width, small.height);
+    const context = dots.getContext('2d');
+    context.drawImage(small, 0, 0, columns, rows);
+    const colors = context.getImageData(0, 0, columns, rows).data;
+    squares.forEach((square, i) => { square.style.backgroundColor = `rgb(${colors[i * 4]}, ${colors[i * 4 + 1]}, ${colors[i * 4 + 2]})`; });
+  } catch (error) {
+    // A page opened from the disk may not read the colors of a picture. Then the squares just make way for it.
+  }
+  painting.classList.add('painting--done');
+  await wait(1000);
 
-  // SIMPLIFIED: Email pricing is per recipient (base + $1 per additional)
-  const baseEmailPrice = isFree ? 0 : (config?.emailPricing?.[1] || 10);
-  const emailCount = state.emailAddresses.length;
-  const emailOnlyPrice = isFree ? 0 : (emailCount > 0 ? baseEmailPrice + (emailCount - 1) : 0);
+  picture.className = 'background-preview__photo';
+  picture.alt = '';
+  painting.prepend(picture);
+  squares.forEach((square, i) => { square.style.transitionDelay = `${((i * 53) % 97) * 9}ms`; });
+  painting.classList.add('painting--open');
+  await wait(1300);
+}
 
-  // Calculate total including print cost if delivery is 'both'
-  const basePrintPrice = isFree ? 0 : (state.deliveryMethod === 'both' && state.printQuantity > 0 ? (config?.printPricing?.[state.printQuantity] || 0) : 0);
-  const printPrice = basePrintPrice * state.photoQuantity;
-  const totalEmailPrice = emailOnlyPrice + printPrice;
+/** Ask the server for a background made from an idea */
+async function generateAIBackground() {
+  if (state.isGenerating) return;
+  const photoIndex = getPhotoIndex();
+  const pictures = state.aiGeneratedImages;
+  const stillHere = () => state.aiGeneratedImages === pictures; // "Start over" empties the list
+  state.isGenerating = true;
+  state.aiError = '';
+  new Image().src = EXAMPLE_GROUP; // Ready when the picture is
+  await render();
 
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px; position: relative;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Email Addresses</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
+  let picture = null, problem = '';
+  try {
+    const response = await mockFetch('./api/generate-ai-background', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: state.aiPrompts[photoIndex] })
+    });
+    const data = await response.json();
+    if (!data.success) throw new Error(data.error || 'No picture came back');
 
-      <main style="flex: 1; display: grid; grid-template-columns: 60% 40%; gap: 14px; padding: 12px; overflow-y: auto; max-height: calc(100vh - 80px - 80px);">
-        <!-- LEFT: Keyboard & Inputs (KEYBOARD AT BOTTOM) -->
-        <div style="display: grid; grid-template-rows: 1fr auto auto; gap: 12px; min-height: 0;">
-          <!-- Email Inputs (2-COLUMN LAYOUT) -->
-          <div class="email-list-container" style="overflow-y: auto; padding: 8px; background: var(--color-gray-50); border-radius: var(--radius-sm); min-height: 200px;">
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-              ${state.emailAddresses.map((emailObj, i) => `
-                <div style="display: flex; gap: 8px; align-items: center;">
-                  <span style="font-size: 18px; font-weight: bold; color: var(--color-primary); min-width: 32px;">${i + 1}.</span>
-                  <input
-                    type="text"
-                    class="input email-input"
-                    id="${emailObj.id}"
-                    data-email-id="${emailObj.id}"
-                    placeholder="email@example.com"
-                    value="${emailObj.value || ''}"
-                    style="flex: 1; font-size: 16px; padding: 12px; border: 3px solid var(--color-border); border-radius: 8px;"
-                  >
-                  ${state.emailAddresses.length > 1 ? `
-                    <button class="btn btn--danger btn--small remove-email-btn" data-email-id="${emailObj.id}" style="min-width: 40px; min-height: 40px; padding: 6px; font-size: 16px; border-radius: 8px;">
-                      ✕
-                    </button>
-                  ` : ''}
-                </div>
-              `).join('')}
-            </div>
-          </div>
+    picture = {
+      base64: data.imageBase64,
+      path: data.imagePath,
+      tempFilename: data.tempFilename,
+      shows: data.shows
+    };
+    if (stillHere()) await revealPicture(picture.base64);
+  } catch (error) {
+    problem = error.message;
+  }
+  if (!stillHere()) return;
 
-          <!-- Add Email Button (FIXED POSITION above keyboard) -->
-          <div style="padding: 0 8px;">
-            ${canAddMore ? `
-              <button class="btn btn--outline" id="addEmailBtn" style="width: 100%; height: 50px; font-size: 16px; font-weight: 700;">
-                + ADD ANOTHER EMAIL ${isFree ? '' : '(+$1)'}
-              </button>
-            ` : `
-              <div style="text-align: center; color: var(--color-warning); font-size: 14px; padding: 10px; background: rgba(255,193,7,0.15); border-radius: 8px; font-weight: 700;">
-                Maximum ${maxEmails} email addresses
-              </div>
-            `}
-          </div>
-
-          <!-- Keyboard (FIXED IN REMAINING SPACE) -->
-          <div style="display: flex; flex-direction: column; min-height: 0;">
-            ${createKeyboard(state.focusedInputId || state.emailAddresses[0]?.id || 'email-0', true)}
-          </div>
-        </div>
-
-        <!-- RIGHT: Summary & Continue (FIXED LAYOUT) -->
-        <div style="display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; padding-right: 12px;">
-          <!-- Summary Card -->
-          <div style="background: var(--gradient-primary); padding: 20px; border-radius: 12px; color: white; box-shadow: var(--shadow-lg);">
-            <div style="font-size: 22px; font-weight: bold; margin-bottom: 16px;">Order Summary</div>
-
-            ${state.deliveryMethod === 'both' && state.printQuantity > 0 ? `
-              <div style="background: rgba(255,255,255,0.15); padding: 12px; border-radius: 8px; margin-bottom: 12px;">
-                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                  <span style="font-size: 20px;">${state.printQuantity} Print${state.printQuantity > 1 ? 's' : ''}${state.photoQuantity > 1 ? ` × ${state.photoQuantity} photos` : ''}</span>
-                  <span style="font-size: 22px; font-weight: bold;">$${printPrice.toFixed(2)}</span>
-                </div>
-              </div>
-            ` : ''}
-
-            <div style="background: rgba(255,255,255,0.15); padding: 12px; border-radius: 8px; margin-bottom: 12px;">
-              <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                <span style="font-size: 20px;">${state.deliveryMethod === 'both' ? 'Email: ' : ''}Base price (1 email)</span>
-                <span style="font-size: 22px; font-weight: bold;">$${baseEmailPrice.toFixed(2)}</span>
-              </div>
-              ${state.emailAddresses.length > 1 ? `
-                <div style="display: flex; justify-content: space-between; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.2);">
-                  <span style="font-size: 20px;">+${state.emailAddresses.length - 1} additional</span>
-                  <span style="font-size: 22px; font-weight: bold;">+$${isFree ? '0.00' : (state.emailAddresses.length - 1).toFixed(2)}</span>
-                </div>
-              ` : ''}
-            </div>
-
-            <div style="border-top: 2px solid rgba(255,255,255,0.3); padding-top: 12px;">
-              <div style="display: flex; justify-content: space-between; align-items: center;">
-                <span style="font-size: 22px; font-weight: 600;">${state.deliveryMethod === 'both' ? 'Grand Total:' : 'Total:'}</span>
-                <span style="font-size: 42px; font-weight: bold;">$${totalEmailPrice.toFixed(2)}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Email Count -->
-          <div style="background: var(--color-gray-50); padding: 16px; border-radius: var(--radius-sm); text-align: center;">
-            <div style="font-size: 14px; color: var(--color-gray-600); margin-bottom: 4px;">Email Addresses</div>
-            <div style="font-size: 36px; font-weight: bold; color: var(--color-primary);">${state.emailAddresses.length}</div>
-            <div style="font-size: 12px; color: var(--color-gray-500);">of ${maxEmails} maximum</div>
-          </div>
-
-          <!-- Spacer to push button to bottom -->
-          <div></div>
-
-          <!-- Continue Button (FIXED AT BOTTOM) -->
-          <button class="btn btn--gradient-success btn--large" id="nextBtn" style="width: 100%; height: 70px; font-size: 17px; font-weight: bold; box-shadow: var(--shadow-lg);">
-            CONTINUE →
-          </button>
-        </div>
-      </main>
-
-      ${createProgressBar(7, state.totalSteps)}
-    </div>
-  `;
+  if (picture) pictures[photoIndex] = picture;
+  state.aiError = problem;
+  state.isGenerating = false;
+  if (state.currentScreen !== 'background') return;
+  await render();
+  document.getElementById(picture ? 'useThisMainBtn' : 'aiProblem')?.focus();
 }
 
 // ============================================
-// SCREEN 8: NAME ENTRY - REDESIGNED
+// SCREEN 5: PARTY SIZE
 // ============================================
-function createNameScreen() {
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Your Name</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
+function createPartySizeScreen() {
+  return createStep('Party size', `
+    <main class="step">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">How many people?</h1>
+        <div class="choices choices--party">
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(num => `
+            <button class="choice choice--number party-size-btn" id="party-${num}" data-size="${num}"
+                    aria-pressed="${state.partySize === num}">${num}</button>
+          `).join('')}
+          <button class="choice choice--more party-size-btn" id="party-11" data-size="11"
+                  aria-pressed="${state.partySize > 10}">More than 10</button>
+        </div>
+      </div>
+      <div class="actions">${createNextButton()}</div>
+    </main>
+  `);
+}
 
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; padding: 16px; max-height: calc(100vh - 80px - 80px); overflow: hidden;">
-        <div style="width: 100%; max-width: 900px; display: flex; flex-direction: column; height: 100%; gap: 12px;">
-          <!-- Header Section -->
-          <div style="text-align: center;">
-            <h1 style="font-size: 32px; font-weight: bold; margin-bottom: 8px;">What's your name?</h1>
-            <p style="font-size: 16px; color: var(--color-gray-600);">This will appear on your receipt</p>
-          </div>
+// ============================================
+// SCREEN 6: DELIVERY METHOD
+// ============================================
+function createDeliveryScreen() {
+  // From the cheapest to the most expensive choice on the next screens
+  const range = (min, max) => isFreeMode() ? 'Free' : `${formatPrice(min)} to ${formatPrice(max)}`;
+  const printMin = getPrintPrice(1) * state.photoQuantity;
+  const printMax = getPrintPrice(MAX_PRINTS) * state.photoQuantity;
+  const emailMin = getEmailPrice(1);
+  const emailMax = getEmailPrice(MAX_EMAILS);
 
-          <!-- Name Input -->
-          <div>
-            <input
-              type="text"
-              id="nameInput"
-              class="input"
-              placeholder="Enter your name..."
-              value="${state.customerName || ''}"
-              style="width: 100%; font-size: 20px; text-align: center; padding: 16px; border: 3px solid var(--color-border); border-radius: 12px; font-weight: 500; box-shadow: var(--shadow-md);"
-            >
-          </div>
+  const methods = [
+    { id: 'print', label: 'Printed', text: '4x6 glossy prints to take home tonight', price: range(printMin, printMax), icons: ['printed'] },
+    { id: 'email', label: 'Email', text: 'Digital photos in your inbox, easy to share', price: range(emailMin, emailMax), icons: ['email'] },
+    { id: 'both', label: 'Both', text: 'Prints to take home and digital photos to share', price: range(printMin + emailMin, printMax + emailMax), icons: ['printed', 'email'] }
+  ];
 
-          <!-- Keyboard (TAKES AVAILABLE SPACE) -->
-          <div style="flex: 1; display: flex; flex-direction: column; min-height: 0;">
-            ${createKeyboard('nameInput')}
-          </div>
-
-          <!-- Continue Button -->
-          <div>
-            <button class="btn btn--gradient-primary btn--large" id="nextBtn" style="width: 100%; height: 68px; font-size: 20px; font-weight: bold; box-shadow: var(--shadow-lg);">
-              CONTINUE →
+  return createStep('Delivery method', `
+    <main class="step step--wide">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">How would you like your photos?</h1>
+        <div class="choices choices--delivery">
+          ${methods.map(method => `
+            <button class="choice option delivery-btn" id="delivery-${method.id}" data-method="${method.id}"
+                    aria-pressed="${state.deliveryMethod === method.id}">
+              <span class="option__icons">
+                ${method.icons.map(name => `<img class="option__icon" src="./public/icons/${name}.png" alt="">`).join('')}
+              </span>
+              <span class="option__label">${method.label}</span>
+              <span class="option__text">${method.text}</span>
+              <span class="option__price">${method.price}</span>
             </button>
-          </div>
+          `).join('')}
         </div>
-      </main>
-
-      ${createProgressBar(8, state.totalSteps)}
-      ${createPricePreviewBadge()}
-    </div>
-  `;
+      </div>
+      <div class="actions">${createNextButton(state.deliveryMethod ? 'Continue' : 'Choose one', !state.deliveryMethod)}</div>
+    </main>
+  `);
 }
 
 // ============================================
-// SCREEN 9: REVIEW & EDIT - REDESIGNED
+// SCREEN 7: PRINT QUANTITY
 // ============================================
-function createReviewScreen() {
-  // Batch 6: Use centralized price calculation
-  state.totalPrice = calculateCurrentPrice();
-  const total = state.totalPrice;
-
-  const isFree = state.config?.features?.freeMode === true || state.config?.features?.freeMode === 1;
-
-  // Calculate component prices for display - printPrice INCLUDES photo quantity multiplier
-  const basePrintPrice = isFree ? 0 : (state.printQuantity > 0 ? (state.config?.printPricing?.[state.printQuantity] || 0) : 0);
-  const printPrice = isFree ? 0 : (basePrintPrice * state.photoQuantity);
-  const emailCount = state.emailAddresses.filter(e => e.value && e.value.trim()).length;
-  const baseEmailPrice = isFree ? 0 : (state.config?.emailPricing?.[1] || 10);
-  const emailPrice = isFree ? 0 : (emailCount > 0 ? baseEmailPrice + (emailCount - 1) : 0);
-
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Review Order</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: grid; grid-template-columns: 1fr 400px; gap: 16px; padding: 16px; max-height: calc(100vh - 80px - 50px);">
-        <!-- LEFT: Order Details -->
-        <div style="background: white; border-radius: 12px; padding: 24px; box-shadow: var(--shadow-md); overflow-y: auto;">
-          <h2 style="font-size: 36px; font-weight: 900; margin-bottom: 12px; color: var(--color-gray-900);">Review your order carefully</h2>
-          <p style="font-size: 18px; color: var(--color-gray-600); margin-bottom: 24px;">You can edit any item below</p>
-
-          <!-- Review Items -->
-          <div style="display: grid; gap: 12px;">
-            <!-- Photo Quantity -->
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-              <div style="flex: 1;">
-                <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Photos</div>
-                <div style="font-size: 18px; color: var(--color-gray-600);">${state.photoQuantity} photo${state.photoQuantity > 1 ? 's' : ''}</div>
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="photoQuantity" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-            </div>
-
-            <!-- Background(s) -->
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-              <div style="flex: 1;">
-                <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Background${state.photoQuantity > 1 && !state.useSameBackground ? 's' : ''}</div>
-                ${(() => {
-                  // For single photo or "use same background"
-                  if (state.useSameBackground || state.photoQuantity === 1) {
-                    const validPrompts = state.aiPrompts.filter(p => p && p.trim());
-                    if (validPrompts.length > 0) {
-                      const bgName = state.selectedBackground === 'ai-custom' ? '✨ AI Custom' : '👤 Manual Custom';
-                      return `<div style="font-size: 18px; color: var(--color-gray-600);">${bgName}: "${validPrompts[0].substring(0, 50)}${validPrompts[0].length > 50 ? '...' : ''}"</div>`;
-                    }
-                    return `<div style="font-size: 18px; color: var(--color-gray-600);">${state.backgroundName || 'Not selected'}</div>`;
-                  }
-
-                  // Multi-photo with different backgrounds - need to categorize each
-                  const regularBgs = [];
-                  const manualCustom = [];
-                  const aiCustom = [];
-
-                  state.selectedBackgrounds.forEach((bg, i) => {
-                    if (bg.id === 'ai-custom') {
-                      aiCustom.push(i + 1);
-                    } else if (bg.id === 'custom') {
-                      manualCustom.push(i + 1);
-                    } else {
-                      regularBgs.push(bg.name);
-                    }
-                  });
-
-                  const parts = [];
-
-                  // Regular backgrounds
-                  if (regularBgs.length > 0) {
-                    const bgCounts = {};
-                    regularBgs.forEach(name => {
-                      bgCounts[name] = (bgCounts[name] || 0) + 1;
-                    });
-                    const bgList = Object.entries(bgCounts)
-                      .map(([name, count]) => count > 1 ? `${name} ×${count}` : name)
-                      .join(', ');
-                    parts.push(bgList);
-                  }
-
-                  // Manual custom
-                  if (manualCustom.length > 0) {
-                    parts.push(`👤 Manual Custom (${manualCustom.length} photo${manualCustom.length > 1 ? 's' : ''})`);
-                  }
-
-                  // AI custom
-                  if (aiCustom.length > 0) {
-                    parts.push(`✨ AI Custom (${aiCustom.length} photo${aiCustom.length > 1 ? 's' : ''})`);
-                  }
-
-                  return `<div style="font-size: 16px; color: var(--color-gray-600);">${parts.join(', ')}</div>`;
-                })()}
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="background" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-              <div style="flex: 1;">
-                <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Party Size</div>
-                <div style="font-size: 18px; color: var(--color-gray-600);">${state.partySize >= 10 ? '10+' : state.partySize} ${state.partySize === 1 ? 'person' : 'people'}</div>
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="partySize" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-            </div>
-
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-              <div style="flex: 1;">
-                <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Delivery</div>
-                <div style="font-size: 18px; color: var(--color-gray-600);">${state.deliveryMethod === 'print' ? 'Printed' : state.deliveryMethod === 'email' ? 'Email' : 'Both'}</div>
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="delivery" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-            </div>
-
-            ${state.printQuantity > 0 ? `
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-                <div style="flex: 1;">
-                  <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Prints</div>
-                  <div style="font-size: 18px; color: var(--color-gray-600);">${state.printQuantity} ${state.printQuantity === 1 ? 'copy' : 'copies'}${state.photoQuantity > 1 ? ` × ${state.photoQuantity} photos` : ''} • $${printPrice.toFixed(2)}</div>
-                </div>
-                <button class="btn btn--outline btn--small edit-btn" data-screen="quantity" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-              </div>
-            ` : ''}
-
-            ${emailCount > 0 ? `
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-                <div style="flex: 1;">
-                  <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Emails</div>
-                  <div style="font-size: 18px; color: var(--color-gray-600);">${emailCount} ${emailCount === 1 ? 'recipient' : 'recipients'} • $${emailPrice.toFixed(2)}</div>
-                </div>
-                <button class="btn btn--outline btn--small edit-btn" data-screen="email" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-              </div>
-            ` : ''}
-
-            <div style="display: flex; justify-content: space-between; align-items: center; padding: 20px; background: var(--color-gray-50); border-radius: 12px;">
-              <div style="flex: 1;">
-                <div style="font-size: 20px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 6px;">Name</div>
-                <div style="font-size: 18px; color: var(--color-gray-600);">${state.customerName || 'Not entered'}</div>
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="name" style="font-size: 16px; padding: 10px 20px; min-height: 50px;">Edit</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- RIGHT: Total & Confirm -->
-        <div style="display: flex; flex-direction: column; gap: 16px;">
-          <!-- Total Card -->
-          <div style="background: var(--gradient-success); padding: 28px; border-radius: 16px; box-shadow: var(--shadow-xl); color: white; text-align: center;">
-            <div style="font-size: 18px; margin-bottom: 12px; opacity: 0.95;">Order Total</div>
-            <div style="font-size: 64px; font-weight: bold; line-height: 1; margin-bottom: 8px;">$${total.toFixed(2)}</div>
-            <div style="font-size: 14px; opacity: 0.9;">All prices include tax</div>
-          </div>
-
-          <!-- Confirm Button -->
-          <button class="btn btn--gradient-primary" id="confirmBtn" style="width: 100%; height: 80px; font-size: 22px; font-weight: bold; box-shadow: var(--shadow-lg);">
-            LOOKS GOOD →
-          </button>
-
-          ${state.customerPhoto ? `
-            <!-- Photo Preview -->
-            <div style="background: white; padding: 20px; border-radius: 12px; box-shadow: var(--shadow-md); text-align: center;">
-              <div style="font-size: 16px; font-weight: 700; color: var(--color-gray-800); margin-bottom: 12px;">Your Photo</div>
-              <div style="display: flex; justify-content: center; margin-bottom: 12px;">
-                <img src="${state.customerPhoto}" alt="Customer photo" style="max-width: 100%; max-height: 250px; border-radius: 8px; box-shadow: var(--shadow-sm);">
-              </div>
-              <button class="btn btn--outline btn--small edit-btn" data-screen="photo" style="font-size: 14px; padding: 8px 16px; width: 100%;">Retake Photo</button>
-            </div>
-          ` : ''}
-
-          ${(state.deliveryMethod === 'email' || state.deliveryMethod === 'both') ? `
-            <!-- Marketing Opt-in Checkbox -->
-            <div style="background: white; padding: 20px; border-radius: 12px; box-shadow: var(--shadow-md);">
-              <label style="display: flex; align-items: flex-start; cursor: pointer; gap: 12px;">
-                <input
-                  type="checkbox"
-                  id="marketingOptIn"
-                  ${state.marketingOptIn ? 'checked' : ''}
-                  style="width: 24px; height: 24px; min-width: 24px; cursor: pointer; margin-top: 2px;"
-                >
-                <span style="font-size: 15px; color: var(--color-gray-700); line-height: 1.5; font-weight: 500;">
-                  I'd like to receive marketing emails about upcoming events and special offers
-                </span>
-              </label>
-            </div>
-          ` : ''}
-        </div>
-      </main>
-
-      ${createProgressBar(10, state.totalSteps)}
-    </div>
-  `;
+/** Price of one print, "about" if it doesn't come out even */
+function formatPriceEach(prints) {
+  const cents = getPrintPrice(prints) * 100 / prints;
+  return `${Number.isInteger(cents) ? '' : 'about '}${formatPrice(cents / 100)} each`;
 }
 
-// ============================================
-// SCREEN 11: PAYMENT METHOD - REDESIGNED
-// ============================================
-function createPaymentScreen() {
-  const config = state.config;
+function createQuantityScreen() {
+  const photos = state.photoQuantity;
 
-  // Ensure totalPrice is up to date
-  state.totalPrice = calculateCurrentPrice();
-
-  // Filter payment methods by config (D5) + NEW DIGITAL OPTIONS
-  const paymentMethods = [
-    { id: 'cash', label: 'CASH', emoji: '💵', icon: null, enabled: config?.features?.cash === true },
-    { id: 'debit', label: 'DEBIT CARD', emoji: '💳', icon: '/public/icons/card_payment.png', enabled: config?.features?.debitCard === true },
-    { id: 'credit', label: 'CREDIT CARD', emoji: '💳', icon: '/public/icons/card_payment.png', enabled: config?.features?.creditCard === true },
-    { id: 'venmo', label: 'VENMO', emoji: '💸', icon: '/public/icons/venmo_payment.png', enabled: config?.features?.venmo === true },
-    { id: 'zelle', label: 'ZELLE', emoji: '⚡', icon: '/public/icons/zelle_payment.png', enabled: config?.features?.zelle === true },
-    { id: 'check', label: 'CHECK', emoji: '🏦', icon: null, enabled: config?.features?.check === true }
-  ].filter(method => method.enabled);
-
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Payment Method</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 50px);">
-        <h1 style="font-size: 48px; font-weight: 900; margin-bottom: 32px; text-align: center; color: var(--color-gray-900);">How will you pay?</h1>
-
-        <!-- Payment Options Grid (Multiple rows for more options) -->
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; width: 100%; max-width: 1100px; margin-bottom: 30px;">
-          ${paymentMethods.map((method, index) => {
-            const gradients = ['var(--gradient-success)', 'var(--gradient-primary)', 'var(--gradient-ocean)', 'var(--gradient-secondary)'];
-            const gradient = gradients[index % gradients.length];
-            const isSelected = state.paymentMethod === method.id;
-
+  return createStep('Print quantity', `
+    <main class="step">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">${photos > 1 ? 'How many prints of each photo?' : 'How many prints?'}</h1>
+        ${photos > 1 && !isFreeMode() ? `
+          <p class="photo-note">These prices are for all <strong>${photos} photos</strong>.</p>
+        ` : ''}
+        <div class="choices choices--prints">
+          ${Array.from({ length: MAX_PRINTS }, (_, i) => i + 1).map(num => {
+            const savings = (getPrintPrice(1) * num - getPrintPrice(num)) * photos;
             return `
-              <button class="payment-btn" data-method="${method.id}"
-                      style="height: 200px; border-radius: 16px; border: 4px solid ${isSelected ? 'var(--color-success)' : 'var(--color-border)'};
-                      background: ${isSelected ? gradient : 'white'}; padding: 24px; cursor: pointer; transition: all 0.2s;
-                      box-shadow: ${isSelected ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)'};
-                      display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                ${method.icon
-                  ? `<img src="${method.icon}" alt="${method.label}" style="width: 80px; height: 80px; margin-bottom: 16px; ${isSelected ? 'filter: brightness(0) invert(1);' : ''}" />`
-                  : `<div style="font-size: 64px; margin-bottom: 16px;">${method.emoji}</div>`
-                }
-                <div style="font-size: 22px; font-weight: bold; color: ${isSelected ? 'white' : 'var(--color-gray-900)'};">${method.label}</div>
+              <button class="choice print-option quantity-btn" id="prints-${num}" data-quantity="${num}"
+                      aria-pressed="${state.printQuantity === num}">
+                <span class="print-option__number">${num}</span>
+                <span class="print-option__price">${isFreeMode() ? 'Free' : formatPrice(getPrintPrice(num) * photos)}</span>
+                ${isFreeMode() ? '' : `<span class="print-option__each">${formatPriceEach(num)}</span>`}
+                ${num >= 5 && savings > 0 ? `<span class="print-option__badge">Save ${formatPrice(savings)}</span>` : ''}
               </button>
             `;
           }).join('')}
         </div>
-
-        <!-- Total and Continue Section -->
-        <div style="display: flex; align-items: center; gap: 24px; width: 100%; max-width: 900px;">
-          <!-- Total Amount (Repositioned) -->
-          <div style="background: var(--gradient-success); padding: 20px 40px; border-radius: 16px; text-align: center; box-shadow: var(--shadow-lg);">
-            <div style="font-size: 16px; color: rgba(255,255,255,0.9); margin-bottom: 4px; font-weight: 600;">TOTAL</div>
-            <div style="font-size: 44px; font-weight: 900; color: white; line-height: 1;">$${state.totalPrice.toFixed(2)}</div>
-          </div>
-
-          <!-- Continue Button -->
-          <button class="btn btn--gradient-primary btn--large" id="nextBtn" ${!state.paymentMethod ? 'disabled' : ''}
-                  style="flex: 1; height: 80px; font-size: 22px; font-weight: 900; box-shadow: var(--shadow-lg);">
-            CONTINUE →
-          </button>
-        </div>
-      </main>
-
-      ${createProgressBar(11, state.totalSteps)}
-    </div>
-  `;
+      </div>
+      <div class="actions">
+        ${createPricePreviewBadge()}
+        ${createNextButton(state.printQuantity ? 'Continue' : 'Choose a number', !state.printQuantity)}
+      </div>
+    </main>
+  `);
 }
 
 // ============================================
-// SCREEN 9: CUSTOMER ID PHOTO - REDESIGNED
+// SCREEN 8: EMAIL ENTRY
 // ============================================
-function createPhotoScreen() {
+let emailIdCounter = 0;
+
+function addEmailField(value = '') {
+  const id = `email-${++emailIdCounter}`;
+  state.emailAddresses.push({ id, value });
+  return id;
+}
+
+/** The first thing that's wrong with the addresses, or null */
+function findEmailProblem() {
+  const seen = new Set();
+  for (const { id, value } of state.emailAddresses) {
+    const address = value.trim().toLowerCase();
+    if (!address) continue;
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;.]{2,}$/.test(address)) {
+      return { id, message: 'This address looks incomplete. It should look like name@example.com' };
+    }
+    if (seen.has(address)) return { id, message: 'This address is already in the list' };
+    seen.add(address);
+  }
+  if (seen.size === 0) return { id: state.emailAddresses[0]?.id, message: 'Please enter an email address' };
+  return null;
+}
+
+/** Show what's wrong below the field, and put the cursor there */
+function showEmailProblem({ id, message }) {
+  hideEmailProblem();
+  const input = document.getElementById(id);
+  const text = document.createElement('p');
+  text.className = 'email-row__problem';
+  text.id = 'emailProblem';
+  text.setAttribute('role', 'alert');
+  text.textContent = message;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', 'emailProblem');
+  input.closest('.email-row').appendChild(text);
+  focusInput(input);
+  text.scrollIntoView({ block: 'nearest' });
+}
+
+function hideEmailProblem() {
+  document.getElementById('emailProblem')?.remove();
+  document.querySelectorAll('.email-input').forEach(input => {
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  });
+}
+
+/** What the order costs so far, next to the address fields */
+function createEmailSummary() {
+  const prices = getPrices();
   return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 80px; max-height: 80px;">
-        <button class="btn btn--ghost btn--small" id="backBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">← Back</button>
-        <div style="position: absolute; left: 50%; transform: translateX(-50%); font-size: 24px; font-weight: 700;">Customer ID Photo</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 80px);">
-        <div style="text-align: center; margin-bottom: 16px;">
-          <h1 style="font-size: 38px; font-weight: bold; margin-bottom: 10px;">📸 Smile!</h1>
-          <p style="font-size: 18px; color: var(--color-gray-600);">This helps us match you to your final photo</p>
-        </div>
-
-        <!-- Camera Preview -->
-        <div style="position: relative; width: 100%; max-width: 900px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-2xl); margin-bottom: 16px;">
-          <video id="webcamVideo" autoplay playsinline style="width: 100%; height: 100%; object-fit: cover; display: block;"></video>
-          <canvas id="photoCanvas" style="display: none;"></canvas>
-          <div id="webcamPlaceholder" style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--gradient-primary);">
-            <div class="icon-camera" style="color: white; transform: scale(3); margin-bottom: 24px; animation: pulse 2s infinite;"></div>
-            <div style="font-size: 20px; color: white; font-weight: 600;">Initializing camera...</div>
-          </div>
-        </div>
-
-        <!-- Capture Button -->
-        <button class="btn btn--gradient-success" id="captureBtn" style="width: 100%; max-width: 500px; height: 80px; font-size: 24px; font-weight: bold; box-shadow: var(--shadow-xl); border-radius: 16px;">
-          <span style="font-size: 32px; margin-right: 12px;">📷</span>
-          CAPTURE PHOTO
-        </button>
-      </main>
-
-      ${createProgressBar(9, state.totalSteps)}
-    </div>
+    <h2 class="summary__title">Order summary</h2>
+    ${prices.prints > 0 ? `
+      <p class="summary__line">
+        <span>${plural(state.printQuantity, 'print')}${state.photoQuantity > 1 ? ` × ${state.photoQuantity} photos` : ''}</span>
+        <strong>${formatPrice(prices.prints)}</strong>
+      </p>
+    ` : ''}
+    <p class="summary__line"><span>First email address</span> <strong>${formatPrice(getEmailPrice(1))}</strong></p>
+    ${prices.addresses > 1 ? `
+      <p class="summary__line"><span>${prices.addresses - 1} more</span> <strong>${formatPrice(prices.emails - getEmailPrice(1))}</strong></p>
+    ` : ''}
+    <p class="summary__total"><span>Total</span> <strong>${formatPrice(prices.total)}</strong></p>
   `;
 }
 
+function createEmailScreen() {
+  // Ensure we have at least one email field
+  if (state.emailAddresses.length === 0) addEmailField();
+
+  const count = state.emailAddresses.length;
+  const extra = getEmailPrice(count + 1) - getEmailPrice(count);
+
+  return createStep('Email addresses', `
+    <main class="step step--email">
+      <div class="email-form">
+        <div class="email-form__heading">
+          <h1 class="step__question" tabindex="-1">Where should the photos go?</h1>
+          ${state.isDemo ? `
+            <p class="email-form__example">
+              Nothing is sent. A made-up address works.
+              <button class="btn btn--outline" id="exampleEmailBtn">Fill in an example</button>
+            </p>
+          ` : ''}
+        </div>
+        <div class="email-list" id="emailList" data-keep-scroll>
+          ${state.emailAddresses.map((email, i) => `
+            <div class="email-row">
+              <label class="email-row__number" for="${email.id}"><span class="visually-hidden">Email address</span> ${i + 1}</label>
+              <input type="text" class="input email-input" id="${email.id}" maxlength="120" autocapitalize="none" autocorrect="off"
+                     ${inputAttributes('email')} placeholder="name@example.com" value="${escapeHtml(email.value)}">
+              ${count > 1 ? `
+                <button class="btn btn--danger email-row__remove remove-email-btn" data-email-id="${email.id}"
+                        aria-label="Remove address ${i + 1}">${icon('close')}</button>
+              ` : ''}
+            </div>
+          `).join('')}
+        </div>
+        ${count < MAX_EMAILS
+          ? `<button class="btn btn--outline email-form__add" id="addEmailBtn">${icon('plus')} Add another email${isFreeMode() ? '' : ` (+${formatPrice(extra)})`}</button>`
+          : `<p class="email-form__full">${MAX_EMAILS} addresses is the most</p>`}
+        ${createKeyboard(true)}
+      </div>
+
+      <div class="email-side">
+        <div class="summary" id="emailSummary">${createEmailSummary()}</div>
+        <p class="email-count"><strong>${count}</strong> of ${MAX_EMAILS} addresses</p>
+        <div class="actions">
+          ${createPricePreviewBadge()}
+          ${createNextButton('Continue', false, 'success')}
+        </div>
+      </div>
+    </main>
+  `);
+}
+
 // ============================================
-// SCREEN 9B: PHOTO CONFIRMATION - NEW (C5)
+// SCREEN 9: NAME ENTRY
+// ============================================
+function createNameScreen() {
+  return createStep('Your name', `
+    <main class="step step--name">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1"><label for="nameInput">What's your name?</label></h1>
+        <p class="step__hint">
+          It goes on your receipt.
+          ${state.isDemo ? 'A made-up name is fine, or leave it empty to go on as Guest.' : ''}
+        </p>
+        <input type="text" class="input name-input" id="nameInput" maxlength="60" autocapitalize="words" enterkeyhint="next"
+               ${inputAttributes('text')} placeholder="Enter your name" value="${escapeHtml(state.customerName)}">
+        ${createKeyboard()}
+      </div>
+      <div class="actions">
+        ${createPricePreviewBadge()}
+        ${createNextButton()}
+      </div>
+    </main>
+  `);
+}
+
+// ============================================
+// SCREEN 10: CUSTOMER ID PHOTO
+// ============================================
+/** The demo shows a drawing here. The camera stays off until the visitor asks for it. */
+function usesCamera() {
+  return !state.isDemo || state.useCamera;
+}
+
+function createPhotoScreen() {
+  return createStep('Customer ID photo', `
+    <main class="step step--photo">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">Smile for the ID photo</h1>
+        <p class="step__hint">It helps the staff match you to your photos.</p>
+        <div class="photo-stage">
+          <div class="photo-frame">
+            ${usesCamera() ? `
+              <video class="photo-frame__picture" id="webcamVideo" autoplay playsinline muted></video>
+              <div class="photo-frame__message" id="webcamMessage" role="status"><p>Starting the camera</p></div>
+            ` : `
+              <img class="photo-frame__picture" src="${EXAMPLE_PHOTO}" alt="Drawing of a smiling person">
+            `}
+          </div>
+          ${state.isDemo ? `
+            <div class="camera-choice">
+              <button class="btn btn--outline" id="toggleCameraBtn">
+                ${state.useCamera ? 'Go back to the drawing' : `${icon('camera')} Use my camera instead (optional)`}
+              </button>
+              <p>
+                ${state.useCamera ? '' : 'This demo uses a drawing, so no camera is needed.'}
+                A picture from your camera stays on this device and is gone when you close the page.
+              </p>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn--gradient-success btn--next" id="captureBtn" ${usesCamera() ? 'disabled' : ''}>${icon('camera')} Take the photo</button>
+      </div>
+    </main>
+  `);
+}
+
+// ============================================
+// SCREEN 10B: PHOTO CONFIRMATION
 // ============================================
 function createPhotoConfirmScreen() {
-  return `
-    <div class="screen">
-      <header style="display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; background: var(--color-surface); border-bottom: 1px solid var(--color-border); min-height: 50px; max-height: 50px;">
-        <div style="min-width: 80px;"></div>
-        <div style="font-size: 16px; font-weight: 600;">Review Photo</div>
-        <button class="btn btn--danger btn--small" id="startOverBtn" style="min-height: 60px; min-width: 160px; font-size: 18px; padding: 12px 20px; font-weight: 600;">Start Over ✕</button>
-      </header>
-
-      <main style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; max-height: calc(100vh - 80px - 50px); gap: 20px;">
-        <div style="text-align: center;">
-          <h1 style="font-size: 32px; font-weight: bold; margin-bottom: 12px;">How does this look?</h1>
-          <p style="font-size: 16px; color: var(--color-gray-600);">This photo helps us match you to your final photo</p>
+  return createStep('Review photo', `
+    <main class="step step--photo">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">How does this look?</h1>
+        <p class="step__hint">It goes on the staff's copy of your receipt.</p>
+        <div class="photo-stage">
+          <div class="photo-frame">
+            <img class="photo-frame__picture" src="${state.customerPhoto}" alt="Your ID photo">
+          </div>
         </div>
-
-        <!-- Photo Preview -->
-        <div style="position: relative; width: 100%; max-width: 600px; aspect-ratio: 4/3; background: var(--color-gray-900); border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-2xl);">
-          <img src="${state.customerPhoto}" alt="Captured Photo" style="width: 100%; height: 100%; object-fit: cover; display: block;">
-        </div>
-
-        <!-- Action Buttons -->
-        <div style="display: flex; gap: 16px; width: 100%; max-width: 600px;">
-          <button class="btn btn--outline btn--large" id="retakeBtn" style="flex: 1; height: 70px; font-size: 18px; font-weight: bold;">
-            <span style="font-size: 24px; margin-right: 8px;">↻</span>
-            RETAKE PHOTO
-          </button>
-          <button class="btn btn--gradient-success btn--large" id="usePhotoBtn" style="flex: 1; height: 70px; font-size: 18px; font-weight: bold;">
-            <span style="font-size: 24px; margin-right: 8px;">✓</span>
-            USE THIS PHOTO
-          </button>
-        </div>
-      </main>
-
-      ${createProgressBar(9, state.totalSteps)}
-    </div>
-  `;
+      </div>
+      <div class="actions">
+        <button class="btn btn--outline btn--next" id="retakeBtn">${icon('undo')} Retake</button>
+        <button class="btn btn--gradient-success btn--next" id="usePhotoBtn">${icon('check')} Use this photo</button>
+      </div>
+    </main>
+  `);
 }
 
 // ============================================
@@ -2545,1772 +1458,816 @@ let webcamStream = null;
 
 async function startWebcam() {
   const video = document.getElementById('webcamVideo');
-  const placeholder = document.getElementById('webcamPlaceholder');
-
   if (!video) return;
+  stopWebcam();
 
+  let stream;
   try {
-    // Request webcam access
-    webcamStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        facingMode: 'user'
-      },
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
       audio: false
     });
-
-    // Set video source
-    video.srcObject = webcamStream;
-
-    // Hide placeholder once video starts playing
-    video.addEventListener('loadedmetadata', () => {
-      if (placeholder) placeholder.style.display = 'none';
-    });
   } catch (error) {
-    console.error('Error accessing webcam:', error);
-    if (placeholder) {
-      // IMPROVED: Show error with retry and skip options
-      placeholder.innerHTML = `
-        <div class="icon-camera" style="color: white; transform: scale(2); margin-bottom: 16px; opacity: 0.6;"></div>
-        <div style="font-size: 18px; color: white; text-align: center; padding: 0 20px; margin-bottom: 24px; font-weight: 600;">
-          Camera Unavailable
-        </div>
-        <div style="font-size: 14px; color: rgba(255,255,255,0.9); text-align: center; padding: 0 20px; margin-bottom: 32px;">
-          ${error.name === 'NotAllowedError' ? 'Camera access was denied' : 'Could not access camera'}<br>
-          <small style="font-size: 12px; opacity: 0.8;">Please allow camera permissions or try again</small>
-        </div>
-        <div style="display: flex; gap: 12px; justify-content: center;">
-          <button id="retryCamera" class="btn btn--primary" style="padding: 12px 24px; font-size: 14px; min-height: 44px;">
-            ↻ Retry
-          </button>
-          <button id="skipCamera" class="btn btn--outline" style="padding: 12px 24px; font-size: 14px; background: rgba(255,255,255,0.2); color: white; border-color: rgba(255,255,255,0.4); min-height: 44px;">
-            Skip Photo
-          </button>
-        </div>
-      `;
-
-      // Attach event listeners to the dynamically created buttons
-      setTimeout(() => {
-        const retryBtn = document.getElementById('retryCamera');
-        const skipBtn = document.getElementById('skipCamera');
-
-        if (retryBtn) {
-          retryBtn.addEventListener('click', () => {
-            render(); // Re-render photo screen to retry camera
-          });
-        }
-
-        if (skipBtn) {
-          skipBtn.addEventListener('click', () => {
-            state.customerPhoto = null;
-            stopWebcam();
-            navigateTo('review');
-          });
-        }
-      }, 100);
-    }
+    if (video.isConnected) showCameraProblem(error);
+    return;
   }
+
+  // The permission can come after the customer has moved on. Then the camera goes off again at once.
+  if (!video.isConnected) {
+    stream.getTracks().forEach(track => track.stop());
+    return;
+  }
+
+  webcamStream = stream;
+  video.addEventListener('loadeddata', () => {
+    document.getElementById('webcamMessage')?.remove();
+    const captureBtn = document.getElementById('captureBtn');
+    if (captureBtn) captureBtn.disabled = false;
+  });
+  video.srcObject = stream;
+}
+
+function showCameraProblem(error) {
+  const text = error.name === 'NotAllowedError' ? 'The camera is blocked. You can allow it in the browser.' : 'No camera found.';
+
+  document.getElementById('webcamMessage').innerHTML = `
+    <p>${text}</p>
+    <button class="btn btn--glass" id="retryCamera">Try again</button>
+    ${state.isDemo ? '' : '<button class="btn btn--glass" id="skipCamera">Skip the photo</button>'}
+  `;
+  onClick('#retryCamera', () => render());
+  onClick('#skipCamera', () => {
+    state.customerPhoto = null;
+    goNext();
+  });
 }
 
 function stopWebcam() {
-  if (webcamStream) {
-    webcamStream.getTracks().forEach(track => track.stop());
-    webcamStream = null;
-  }
+  webcamStream?.getTracks().forEach(track => track.stop());
+  webcamStream = null;
 }
 
+/** The current camera picture as a data URL. It's never stored outside of this page's memory. */
 function capturePhoto() {
   const video = document.getElementById('webcamVideo');
-  const canvas = document.getElementById('photoCanvas');
-
-  if (!video || !canvas) return null;
-
-  // Set canvas dimensions to match video
-  canvas.width = video.videoWidth || 640;
-  canvas.height = video.videoHeight || 480;
-
-  // Draw video frame to canvas
-  const ctx = canvas.getContext('2d');
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-  // Convert to base64
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
   return canvas.toDataURL('image/jpeg', 0.8);
 }
 
 // ============================================
-// CELEBRATION EFFECTS (Batch 7)
+// SCREEN 11: REVIEW & EDIT
+// ============================================
+function createReviewScreen() {
+  const prices = getPrices();
+  const deliveryNames = { print: 'Printed', email: 'Email', both: 'Printed and email' };
+  const has = screen => getSteps().some(step => step.screen === screen);
+  const priceText = price => isFreeMode() ? '' : `, ${formatPrice(price)}`;
+
+  const rows = [
+    { screen: 'photoQuantity', label: 'Photos', value: plural(state.photoQuantity, 'photo') },
+    { screen: 'background', label: state.photoQuantity > 1 && !state.useSameBackground ? 'Backgrounds' : 'Background', value: summarizeBackgrounds() },
+    { screen: 'partySize', label: 'Party size', value: formatPartySize() },
+    { screen: 'delivery', label: 'Delivery', value: deliveryNames[state.deliveryMethod] },
+    { screen: 'quantity', label: 'Prints', value: `${formatPrints()}${priceText(prices.prints)}` },
+    { screen: 'email', label: 'Email', value: `${getEmails().join(', ')}${priceText(prices.emails)}` },
+    { screen: 'name', label: 'Name', value: state.customerName }
+  ].filter(row => has(row.screen));
+
+  return createStep('Review order', `
+    <main class="step step--review">
+      <div class="review">
+        <section class="review__list">
+          <h1 class="step__question" tabindex="-1">Review your order</h1>
+          <p class="step__hint">You can still change everything.</p>
+          <ul>
+            ${rows.map(row => `
+              <li class="review__row">
+                <div class="review__item">
+                  <h2 class="review__label">${row.label}</h2>
+                  <p class="review__value">${escapeHtml(row.value)}</p>
+                </div>
+                <button class="btn btn--outline review__edit edit-btn" id="edit-${row.screen}" data-screen="${row.screen}"
+                        aria-label="Edit ${row.label.toLowerCase()}">Edit</button>
+              </li>
+            `).join('')}
+          </ul>
+        </section>
+
+        ${state.customerPhoto ? `
+          <section class="review__photo">
+            <h2 class="review__label">Your ID photo</h2>
+            <img src="${state.customerPhoto}" alt="Your ID photo">
+            <button class="btn btn--outline edit-btn" id="edit-photo" data-screen="photo">Retake</button>
+          </section>
+        ` : ''}
+
+        ${wantsEmail() ? `
+          <label class="check review__marketing">
+            <input type="checkbox" class="check__box" id="marketingOptIn" ${state.marketingOptIn ? 'checked' : ''}>
+            <span>I'd like to get marketing emails about upcoming events and special offers</span>
+          </label>
+        ` : ''}
+      </div>
+
+      <div class="actions actions--review">
+        ${createTotal('Order total')}
+        <button class="btn btn--gradient-primary btn--next" id="confirmBtn">Looks good ${icon('next')}</button>
+      </div>
+    </main>
+  `);
+}
+
+// ============================================
+// SCREEN 12: PAYMENT METHOD
+// ============================================
+const PAYMENT_METHODS = [
+  { id: 'cash', label: 'Cash', icon: 'cash_payment.svg', feature: 'cash' },
+  { id: 'debit', label: 'Debit card', icon: 'card_payment.png', feature: 'debitCard' },
+  { id: 'credit', label: 'Credit card', icon: 'card_payment.png', feature: 'creditCard' },
+  { id: 'venmo', label: 'Venmo', icon: 'phone_payment.svg', feature: 'venmo' },
+  { id: 'zelle', label: 'Zelle', icon: 'phone_payment.svg', feature: 'zelle' },
+  { id: 'check', label: 'Check', icon: 'check_payment.svg', feature: 'check' }
+];
+
+function createPaymentScreen() {
+  const methods = PAYMENT_METHODS.filter(method => state.config?.features?.[method.feature]);
+  const nextLabel = state.isDemo ? 'Place pretend order' : 'Continue';
+
+  return createStep('Payment method', `
+    <main class="step step--wide">
+      <div class="step__body">
+        <h1 class="step__question" tabindex="-1">How will you pay?</h1>
+        ${state.isDemo ? `
+          <p class="demo-note"><strong>This payment is pretend.</strong> Pick any of these. No money moves and nobody asks for a card number.</p>
+        ` : ''}
+        <div class="choices choices--payment choices--${methods.length}">
+          ${methods.map(method => `
+            <button class="choice option option--payment payment-btn" id="pay-${method.id}" data-method="${method.id}"
+                    aria-pressed="${state.paymentMethod === method.id}">
+              <img class="option__icon" src="./public/icons/${method.icon}" alt="">
+              <span class="option__label">${method.label}</span>
+              <span class="option__check">${icon('check')}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      <div class="actions">
+        ${createTotal(state.isDemo ? 'Pretend total' : 'Total')}
+        ${createNextButton(state.paymentMethod ? nextLabel : 'Choose one', !state.paymentMethod)}
+      </div>
+    </main>
+  `);
+}
+
+// ============================================
+// SCREEN 13: PROCESSING
+// ============================================
+function createProcessingScreen() {
+  return `
+    <div class="screen processing">
+      <main class="step">
+        <div class="processing__card">
+          <div class="processing__spinner" id="processingSpinner"></div>
+          <h1 class="processing__title" tabindex="-1">Finishing your order</h1>
+          <ul class="processing__list" id="processingStatus" role="status">
+            <li>${icon('check')} Order checked</li>
+            <li>${icon('check')} Customer number assigned</li>
+          </ul>
+          <p>Your customer number:</p>
+          <p class="processing__number">${state.customerNumber}</p>
+          <p>Please go to the photographer</p>
+        </div>
+      </main>
+    </div>
+  `;
+}
+
+/** Hand the order in and show the receipt */
+async function submitOrder() {
+  try {
+    await wait(800);
+    await submitOrderToAPI();
+    document.getElementById('processingStatus')?.insertAdjacentHTML('beforeend', `<li>${icon('check')} Receipt ready</li>`);
+    document.getElementById('processingSpinner')?.classList.add('processing__spinner--done');
+    await wait(1500);
+    if (state.currentScreen === 'processing') navigateTo('receipt');
+  } catch (error) {
+    console.error('Error submitting order:', error);
+    const card = document.querySelector('.processing__card');
+    if (!card) return;
+    card.innerHTML = `
+      <h1 class="processing__title" tabindex="-1">The order was not saved</h1>
+      <p role="alert">Please ask the staff for help and show them this number:</p>
+      <p class="processing__number">${state.customerNumber}</p>
+      <button class="btn btn--glass" id="newOrderBtn">Start a new order</button>
+    `;
+    onClick('#newOrderBtn', () => navigateTo('attract'));
+  }
+}
+
+function wait(milliseconds) {
+  return new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+// ============================================
+// SCREEN 14: RECEIPT DISPLAY
+// ============================================
+function createReceiptScreen() {
+  const now = new Date();
+  const date = now.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
+  const time = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  const payment = PAYMENT_METHODS.find(method => method.id === state.paymentMethod)?.label || 'Free';
+  const photos = Array.from({ length: state.photoQuantity }, (_, i) => getBackground(i));
+  const prints = wantsPrints() ? state.printQuantity : 0;
+  const emails = wantsEmail() ? getEmails() : [];
+  const prompts = photos.map((bg, i) => bg?.prompt ? `Photo ${i + 1}: ${bg.prompt}` : '').filter(Boolean);
+  const total = formatPrice(calculateCurrentPrice());
+  const line = (name, value) => `<p><strong>${name}:</strong> ${escapeHtml(value)}</p>`;
+
+  return `
+    <div class="screen receipt-screen">
+      <main class="receipt-screen__main">
+        <div class="receipt-screen__heading">
+          <h1 class="receipt-screen__title" tabindex="-1">${state.isDemo ? 'Your pretend order is done' : 'Your receipts are ready'}</h1>
+          <p>${state.isDemo ? 'Nothing was charged or sent. These are the two receipts a real kiosk prints.' : 'Cut along the dashed line.'}</p>
+        </div>
+
+        <div class="receipts" id="receipts" data-keep-scroll tabindex="0" role="region" aria-label="Receipts">
+          <!-- For the customer -->
+          <article class="receipt">
+            <header class="receipt__header">
+              <h2 class="receipt__title">Customer receipt</h2>
+              <p class="receipt__number">${state.customerNumber}</p>
+              <p class="receipt__keep">${state.isDemo ? 'Demo, nothing was paid' : 'Keep this receipt'}</p>
+            </header>
+            <p class="receipt__event">${escapeHtml(state.config?.eventName || 'Special Event')}</p>
+            <div class="receipt__facts">
+              ${line('Name', state.customerName)}
+              ${line('Party', formatPartySize())}
+              ${line('Date', date)}
+              ${line('Time', time)}
+            </div>
+            <section class="receipt__section">
+              <h3>Order</h3>
+              <ul>
+                <li>${plural(state.photoQuantity, 'photo')}</li>
+                <li>${escapeHtml(summarizeBackgrounds())}</li>
+                ${prints ? `<li>${formatPrints()}</li>` : ''}
+                ${emails.length ? `<li>${plural(emails.length, 'email address', 'email addresses')}</li>` : ''}
+                <li>Payment: ${payment}${state.isDemo ? ' (pretend)' : ''}</li>
+              </ul>
+              <p class="receipt__total">Total: ${total}</p>
+            </section>
+            <section class="receipt__section receipt__delivery">
+              ${prints ? `
+                <div>
+                  <h3>Print pickup</h3>
+                  <p>Come back at the end of the event.</p>
+                </div>
+              ` : ''}
+              ${emails.length ? `
+                <div>
+                  <h3>Email delivery</h3>
+                  <p>No email after 2 days? Ask the staff.</p>
+                </div>
+              ` : ''}
+            </section>
+            <section class="receipt__section receipt__status">
+              <a href="./public/order-status.html">
+                <img src="./public/qrcode_lennypaz.github.io.png" alt="QR code for the example status page">
+              </a>
+              <div>
+                <h3>Order status</h3>
+                <p>This code opens an <a href="./public/order-status.html">example of a status page</a>.</p>
+              </div>
+            </section>
+          </article>
+
+          <!-- For the staff -->
+          <article class="receipt receipt--operator">
+            <header class="receipt__header">
+              <h2 class="receipt__title">Operator copy</h2>
+              <p class="receipt__number">${state.customerNumber}</p>
+              ${state.isDemo ? '<p class="receipt__keep">Demo, nothing was paid</p>' : ''}
+            </header>
+            <div class="receipt__customer">
+              ${state.customerPhoto ? `<img class="receipt__photo" src="${state.customerPhoto}" alt="ID photo of the customer">` : ''}
+              <div>
+                ${line('Name', state.customerName)}
+                ${line('Party', formatPartySize())}
+                ${line('Payment', payment)}
+                ${line('Total', total)}
+                ${line('Prints', prints ? formatPrints() : 'None')}
+                ${line('Time', `${date} ${time}`)}
+              </div>
+            </div>
+            <section class="receipt__section">
+              <h3>Backgrounds</h3>
+              <ol>${photos.map(bg => `<li>${escapeHtml(bg?.name || 'None')}</li>`).join('')}</ol>
+            </section>
+            ${emails.length ? `
+              <section class="receipt__section">
+                <h3>Send to</h3>
+                <ol>${emails.map(email => `<li>${escapeHtml(email)}</li>`).join('')}</ol>
+              </section>
+            ` : ''}
+            <section class="receipt__section receipt__notes">
+              ${prints ? '<p class="receipt__box">Picked up</p>' : ''}
+              <h3>Notes</h3>
+              ${prompts.map(prompt => `<p>${escapeHtml(prompt)}</p>`).join('')}
+            </section>
+          </article>
+        </div>
+
+        <div class="receipt-screen__side">
+          <div class="actions">
+            <button class="btn btn--gradient-primary btn--next" id="printBtn">${icon('printer')} Print receipts</button>
+            <button class="btn btn--secondary btn--next" id="returnStartBtn">${icon('home')} Return to start</button>
+          </div>
+          <div class="receipt-screen__foot">
+            <p class="receipt-screen__countdown">Back to the start in <span id="countdown">${getTimeouts().receipt}</span> seconds</p>
+            ${state.isDemo ? createProjectsLink() : ''}
+          </div>
+        </div>
+      </main>
+    </div>
+  `;
+}
+
+// ============================================
+// CELEBRATION EFFECT
 // ============================================
 /**
  * Create confetti celebration effect
  */
 function createConfetti() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
   const colors = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#8b5cf6'];
-  const confettiContainer = document.createElement('div');
-  confettiContainer.id = 'confettiContainer';
-  confettiContainer.style.cssText = 'position: fixed; inset: 0; pointer-events: none; z-index: 9999; overflow: hidden;';
-  document.body.appendChild(confettiContainer);
+  const container = document.createElement('div');
+  container.className = 'confetti';
 
   // Create 50 confetti pieces
   for (let i = 0; i < 50; i++) {
-    const confetti = document.createElement('div');
-    const color = colors[Math.floor(Math.random() * colors.length)];
-    const left = Math.random() * 100;
-    const animationDuration = 2 + Math.random() * 3; // 2-5 seconds
-    const size = 8 + Math.random() * 8; // 8-16px
-    const delay = Math.random() * 0.5; // 0-0.5s delay
-
-    confetti.style.cssText = `
-      position: absolute;
-      left: ${left}%;
-      top: -20px;
-      width: ${size}px;
-      height: ${size}px;
-      background: ${color};
-      border-radius: ${Math.random() > 0.5 ? '50%' : '2px'};
-      animation: confettiFall ${animationDuration}s ease-in-out ${delay}s forwards;
-      transform: rotate(${Math.random() * 360}deg);
-      opacity: 0.8;
-    `;
-
-    confettiContainer.appendChild(confetti);
+    const piece = document.createElement('div');
+    const size = 8 + Math.random() * 8;
+    piece.className = 'confetti__piece';
+    piece.style.left = `${Math.random() * 100}%`;
+    piece.style.width = `${size}px`;
+    piece.style.height = `${size}px`;
+    piece.style.background = colors[Math.floor(Math.random() * colors.length)];
+    piece.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
+    piece.style.animationDuration = `${2 + Math.random() * 3}s`;
+    piece.style.animationDelay = `${Math.random() * 0.5}s`;
+    container.appendChild(piece);
   }
 
-  // Remove confetti after animation completes
-  setTimeout(() => {
-    confettiContainer.remove();
-  }, 5500);
+  // Inside the screen, so it goes away together with the receipt
+  document.querySelector('.receipt-screen')?.appendChild(container);
+  setTimeout(() => container.remove(), 5500);
 }
 
 // ============================================
-// SCREEN 12: PROCESSING - IMPROVED (MO11)
+// DIALOGS
 // ============================================
-function createProcessingScreen() {
-  // Generate customer number if not already generated
-  if (!state.customerNumber) {
-    state.customerNumber = generateCustomerNumber();
-  }
+/**
+ * Open a dialog. The browser keeps the focus inside, closes it with Escape and puts the focus back afterwards.
+ * Every dialog has a heading with the id "<id>Title".
+ */
+function openDialog(id, className, html, onClose) {
+  closeDialog(id);
+  const dialog = document.createElement('dialog');
+  dialog.id = id;
+  dialog.className = `dialog ${className}`;
+  dialog.setAttribute('aria-labelledby', `${id}Title`);
+  dialog.innerHTML = `<div class="dialog__content">${html}</div>`;
 
-  // Start submission process after a short delay
-  setTimeout(async () => {
-    try {
-      // Submit order to API
-      const result = await submitOrderToAPI();
-      
-      // Update status to show success
-      const statusContainer = document.getElementById('processingStatus');
-      if (statusContainer) {
-        statusContainer.innerHTML = `
-          <div style="background: rgba(16, 185, 129, 0.2); padding: var(--space-lg); border-radius: var(--radius-lg); margin-bottom: var(--space-xl); border: 2px solid rgba(16, 185, 129, 0.4);">
-            <div style="display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md);">
-              <div style="width: 32px; height: 32px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-              <div class="text-xl" style="color: white;">Order details confirmed</div>
-            </div>
-            <div style="display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md);">
-              <div style="width: 32px; height: 32px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-              <div class="text-xl" style="color: white;">Customer number assigned</div>
-            </div>
-            <div style="display: flex; align-items: center; gap: var(--space-md);">
-              <div style="width: 32px; height: 32px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-              <div class="text-xl" style="color: white;">Order submitted successfully!</div>
-            </div>
-          </div>
-        `;
-      }
-      
-      // Navigate to receipt after showing success
-      setTimeout(() => {
-        navigateTo('receipt');
-      }, 1500);
-      
-    } catch (error) {
-      // Show error state
-      const statusContainer = document.getElementById('processingStatus');
-      if (statusContainer) {
-        statusContainer.innerHTML = `
-          <div style="background: rgba(239, 68, 68, 0.2); padding: var(--space-lg); border-radius: var(--radius-lg); margin-bottom: var(--space-xl); border: 2px solid rgba(239, 68, 68, 0.4);">
-            <div style="display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md);">
-              <div style="width: 32px; height: 32px; background: var(--color-error); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-              <div class="text-xl" style="color: white; font-weight: bold;">Error Submitting Order</div>
-            </div>
-            <div style="color: rgba(255,255,255,0.9); font-size: 14px; margin-bottom: var(--space-md);">
-              ${error.message}
-            </div>
-            <div style="color: rgba(255,255,255,0.7); font-size: 12px; margin-bottom: var(--space-md);">
-              Please contact staff for assistance with order #${state.customerNumber}
-            </div>
-            <button class="btn btn--primary" onclick="window.location.reload()" style="margin-top: var(--space-md);">
-              Start New Order
-            </button>
-          </div>
-        `;
-      }
-      
-      // Log error for debugging
-      console.error('Order submission failed:', {
-        customerNumber: state.customerNumber,
-        error: error.message,
-        stack: error.stack
-      });
-    }
-  }, 800);
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (onClose) onClose();
+  });
+  // A tap next to the content closes it
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
 
-  return `
-    <div class="screen bg-gradient-primary">
-      <main class="screen__body">
-        <div class="card card--glass" style="max-width: 800px; padding: var(--space-2xl);">
-          <div class="text-center mb-2xl">
-            <div class="animate-spin" style="width: 80px; height: 80px; border: 6px solid rgba(255,255,255,0.3); border-top-color: white; border-radius: 50%; margin: 0 auto var(--space-xl);"></div>
-            <h1 class="text-3xl font-bold mb-md" style="color: white;">Finalizing Your Order...</h1>
-          </div>
-
-          <div id="processingStatus">
-            <div style="background: rgba(255,255,255,0.2); padding: var(--space-lg); border-radius: var(--radius-lg); margin-bottom: var(--space-xl);">
-              <div style="display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md);">
-                <div style="width: 32px; height: 32px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-                <div class="text-xl" style="color: white;">Order details confirmed</div>
-              </div>
-              <div style="display: flex; align-items: center; gap: var(--space-md); margin-bottom: var(--space-md);">
-                <div style="width: 32px; height: 32px; background: var(--color-success); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; font-size: 18px; font-weight: bold;">?</div>
-                <div class="text-xl" style="color: white;">Customer number assigned</div>
-              </div>
-              <div style="display: flex; align-items: center; gap: var(--space-md);">
-                <div class="animate-spin" style="width: 32px; height: 32px; border: 4px solid rgba(255,255,255,0.3); border-top-color: white; border-radius: 50%;"></div>
-                <div class="text-xl" style="color: white;">Submitting to system...</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="text-center">
-            <div class="text-xl mb-sm" style="color: rgba(255,255,255,0.9);">Your customer number:</div>
-            <div class="text-4xl font-bold mb-xl" style="color: white; background: rgba(255,255,255,0.2); padding: 16px 32px; border-radius: 12px; display: inline-block;">${state.customerNumber}</div>
-            <div class="text-lg" style="color: rgba(255,255,255,0.9);">Please proceed to the photographer</div>
-          </div>
-        </div>
-      </main>
-    </div>
-  `;
+  document.body.appendChild(dialog);
+  dialog.showModal();
 }
 
-// ============================================
-// SCREEN 13: RECEIPT DISPLAY
-// ============================================
-function createReceiptScreen() {
-  // Ensure customer number is generated (defensive programming)
-  if (!state.customerNumber) {
-    state.customerNumber = generateCustomerNumber();
-  }
-
-  const now = new Date();
-  const date = now.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
-  const time = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  const eventName = state.config?.eventName || 'Special Event';
-
-  return `
-    <style>
-      @media print {
-        .no-print {
-          display: none !important;
-        }
-      }
-    </style>
-    <div class="screen" style="background: var(--color-gray-100); overflow: hidden;">
-      <main style="display: flex; flex-direction: column; height: 100vh; padding: 8px; overflow: hidden;">
-        <div class="no-print" style="text-align: center; margin-bottom: 8px;">
-          <h1 style="font-size: 18px; font-weight: bold; color: var(--color-success);">Receipts Ready - Cut Along Dashed Line</h1>
-        </div>
-
-        <div style="flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0; background: white; border: 2px solid #000; overflow: auto; max-height: calc(100vh - 100px);">
-          <!-- CUSTOMER RECEIPT (LEFT SIDE) - FIX: Removed watermark, standardized customer ID size -->
-          <div style="padding: 12px; background: white; color: black; position: relative; border-right: 3px dashed #000;">
-            <div style="position: relative; z-index: 1;">
-              <div style="text-align: center; border-bottom: 2px solid black; padding-bottom: 12px; margin-bottom: 12px;">
-                <div style="font-size: 22px; font-weight: bold;">CUSTOMER RECEIPT</div>
-                <div style="font-size: 28px; font-weight: bold; margin: 8px 0;">#${state.customerNumber}</div>
-                <div style="font-size: 18px; font-weight: 900; color: #d00; background: #ffeb3b; padding: 6px 12px; display: inline-block; border: 2px solid #000;">⚠️ KEEP THIS RECEIPT ⚠️</div>
-              </div>
-
-              <div style="font-size: 11px; line-height: 1.4;">
-                <div style="margin-bottom: 8px; font-weight: bold; font-size: 12px;">${eventName}</div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
-                  <div><strong>Name:</strong> ${state.customerName}</div>
-                  <div><strong>Party:</strong> ${state.partySize >= 10 ? '10+' : state.partySize}</div>
-                  <div><strong>Date:</strong> ${date}</div>
-                  <div><strong>Time:</strong> ${time}</div>
-                </div>
-
-                ${!state.useSameBackground && state.photoQuantity > 1 ? `
-                  <div style="font-size: 10px; padding: 6px; background: #f0f0f0; border: 1px solid #000; margin-bottom: 8px; text-align: center; font-weight: bold;">
-                    PHOTOS: ${state.photoQuantity} | Different BGs
-                  </div>
-                ` : ''}
-
-                <div style="border-top: 1px solid #000; padding-top: 8px; margin-bottom: 8px;">
-                  <div style="font-weight: bold; margin-bottom: 4px;">ORDER:</div>
-                  <div>• ${state.photoQuantity} Photo${state.photoQuantity > 1 ? 's' : ''}</div>
-                  ${(() => {
-                    // For single photo or "use same background"
-                    if (state.useSameBackground || state.photoQuantity === 1) {
-                      return `<div>• BG: ${state.backgroundName || 'None'}</div>`;
-                    }
-
-                    // Multi-photo with different backgrounds - categorize
-                    const regularBgs = [];
-                    let manualCustomCount = 0;
-                    let aiCustomCount = 0;
-
-                    state.selectedBackgrounds.forEach(bg => {
-                      if (bg.id === 'ai-custom') {
-                        aiCustomCount++;
-                      } else if (bg.id === 'custom') {
-                        manualCustomCount++;
-                      } else {
-                        regularBgs.push(bg.name);
-                      }
-                    });
-
-                    const parts = [];
-
-                    // Regular backgrounds
-                    if (regularBgs.length > 0) {
-                      const bgCounts = {};
-                      regularBgs.forEach(name => {
-                        bgCounts[name] = (bgCounts[name] || 0) + 1;
-                      });
-                      const bgList = Object.entries(bgCounts)
-                        .map(([name, count]) => count > 1 ? `${name} ×${count}` : name)
-                        .join(', ');
-                      parts.push(bgList);
-                    }
-
-                    // Custom counts
-                    if (manualCustomCount > 0) {
-                      parts.push(`Manual Custom ×${manualCustomCount}`);
-                    }
-                    if (aiCustomCount > 0) {
-                      parts.push(`AI Custom ×${aiCustomCount}`);
-                    }
-
-                    return `<div>• BG: ${parts.join(', ')}</div>`;
-                  })()}
-                  ${state.printQuantity > 0 ? `<div>• ${state.printQuantity} Print${state.printQuantity > 1 ? 's' : ''}</div>` : ''}
-                  ${state.emailAddresses.length > 0 ? `<div>• ${state.emailAddresses.length} Email${state.emailAddresses.length > 1 ? 's' : ''}</div>` : ''}
-                  <div>• ${state.paymentMethod?.toUpperCase()}</div>
-                  <div style="font-weight: bold; margin-top: 4px;">TOTAL: $${state.totalPrice.toFixed(2)}</div>
-                </div>
-
-                <!-- QR Code for Order Status (Mobile-Friendly) -->
-                <div style="text-align: center; margin: 8px 0; padding: 8px; background: white; border: 2px solid #000;">
-                  <div style="font-weight: bold; font-size: 10px; margin-bottom: 6px;">SCAN TO CHECK ORDER STATUS</div>
-                  <div style="width: 80px; height: 80px; margin: 0 auto; background: white; display: flex; align-items: center; justify-content: center; border: 2px solid #000;">
-                    <img src="/public/qrcode_lennypaz.github.io.png" alt="QR Code" style="width: 100%; height: 100%; display: block;">
-                  </div>
-                  <div style="font-size: 8px; margin-top: 4px; color: #666;">ID: ${state.customerNumber}</div>
-                </div>
-
-                ${state.printQuantity > 0 ? `
-                  <div style="border-top: 1px solid #000; padding-top: 8px; margin-bottom: 8px; font-size: 10px;">
-                    <div style="font-weight: bold; margin-bottom: 4px;">PRINT PICKUP:</div>
-                    <div>Return at end of event</div>
-                  </div>
-
-                  <div style="border: 2px solid #000; width: 65px; height: 65px; background: white; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 8px 0;">
-                    <div style="font-size: 16px; font-weight: bold;">☐</div>
-                    <div style="font-size: 9px; color: #666; margin-top: 2px;">RCVD</div>
-                  </div>
-                ` : ''}
-
-                ${state.emailAddresses.length > 0 ? `
-                  <div style="border-top: 1px solid #000; padding-top: 8px; margin-bottom: 8px; font-size: 10px;">
-                    <div style="font-weight: bold;">EMAIL DELIVERY:</div>
-                    <div>If not received in 2 days:</div>
-                    <div style="font-weight: bold;">support@greenscreenphotos.com</div>
-                  </div>
-                ` : ''}
-
-                <div style="border-top: 1px solid #000; padding-top: 8px; font-size: 10px;">
-                  <div style="font-weight: bold;">QUESTIONS? Call: 1-800-PHOTO-HELP</div>
-                  <div style="border: 1px solid #000; padding: 6px; margin-top: 4px; min-height: 25px; background: #f9f9f9;">
-                    <div style="color: #999; font-size: 8px;">Notes:</div>
-                    ${(() => {
-                      const promptEntries = state.aiPrompts
-                        .map((prompt, index) => ({ prompt, index }))
-                        .filter(entry => entry.prompt && entry.prompt.trim());
-
-                      if (promptEntries.length > 0) {
-                        // Separate prompts into manual and AI
-                        const manualPrompts = [];
-                        const aiPrompts = [];
-
-                        promptEntries.forEach(entry => {
-                          const bg = state.selectedBackgrounds[entry.index];
-                          const isAI = bg && bg.id === 'ai-custom';
-                          const photoInfo = { photoNum: entry.index + 1, prompt: entry.prompt };
-
-                          if (isAI) {
-                            aiPrompts.push(photoInfo);
-                          } else {
-                            manualPrompts.push(photoInfo);
-                          }
-                        });
-
-                        let html = '';
-
-                        // Manual Custom box (if any)
-                        if (manualPrompts.length > 0) {
-                          html += `<div style="font-size: 8px; margin-top: 4px; padding: 4px; background: #fffacd; border: 1px solid #000;">
-                            <strong>MANUAL CUSTOM:</strong><br>
-                            ${manualPrompts.map(p => `Photo ${p.photoNum}: ${p.prompt}`).join('<br>')}
-                          </div>`;
-                        }
-
-                        // AI Custom box (if any)
-                        if (aiPrompts.length > 0) {
-                          html += `<div style="font-size: 8px; margin-top: 4px; padding: 4px; background: #e6f3ff; border: 1px solid #000;">
-                            <strong>AI CUSTOM:</strong><br>
-                            ${aiPrompts.map(p => `Photo ${p.photoNum}: ${p.prompt}`).join('<br>')}
-                          </div>`;
-                        }
-
-                        return html;
-                      }
-                      return '';
-                    })()}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- OPERATOR RECEIPT (RIGHT SIDE) - FIX: Matched customer ID size, reorganized layout -->
-          <div style="padding: 12px; background: #f8f8f8; color: black;">
-            <div style="text-align: center; border-bottom: 2px solid black; padding-bottom: 8px; margin-bottom: 8px;">
-              <div style="font-size: 16px; font-weight: bold;">OPERATOR COPY</div>
-              <div style="font-size: 28px; font-weight: bold; margin: 6px 0; letter-spacing: 3px; line-height: 1;">${state.customerNumber}</div>
-            </div>
-
-            ${state.customerPhoto ? `
-              <div style="text-align: center; margin-bottom: 8px;">
-                <div style="font-weight: bold; font-size: 11px; margin-bottom: 6px;">CUSTOMER ID:</div>
-                <img src="${state.customerPhoto}" alt="Customer ID" width="200" height="200" style="max-width: 200px !important; max-height: 200px !important; width: 200px !important; height: auto !important; border: 3px solid #000; display: block; margin: 0 auto; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">
-              </div>
-            ` : ''}
-
-            <div style="font-size: 9px; line-height: 1.4; background: white; padding: 8px; border: 1px solid #000; margin-bottom: 8px;">
-              <div style="font-weight: bold; margin-bottom: 4px;">QUICK DATA:</div>
-              <div style="font-family: monospace; font-size: 8px;">N: ${state.customerName} | ${state.paymentMethod?.toUpperCase()}</div>
-              <div style="font-family: monospace; font-size: 8px;">
-                BG#${state.selectedBackground === 'custom' || state.selectedBackground === 'ai-custom' || state.selectedBackground === 'mixed-custom' ? 'CUSTOM' : state.selectedBackground}: ${state.backgroundName}
-                ${(() => {
-                  // Show per-photo backgrounds summary if multiple different backgrounds
-                  if (!state.useSameBackground && state.photoQuantity > 1 && state.selectedBackgrounds.length > 1) {
-                    // Count regular backgrounds
-                    const regularBgs = [];
-                    let manualCustomCount = 0;
-                    let aiCustomCount = 0;
-
-                    state.selectedBackgrounds.forEach((bg, index) => {
-                      if (bg.id === 'custom') {
-                        manualCustomCount++;
-                      } else if (bg.id === 'ai-custom') {
-                        aiCustomCount++;
-                      } else {
-                        regularBgs.push(bg.name);
-                      }
-                    });
-
-                    const parts = [];
-
-                    // Regular backgrounds with counts
-                    if (regularBgs.length > 0) {
-                      const bgCounts = {};
-                      regularBgs.forEach(name => {
-                        bgCounts[name] = (bgCounts[name] || 0) + 1;
-                      });
-                      const bgList = Object.entries(bgCounts)
-                        .map(([name, count]) => count > 1 ? `${name} ×${count}` : name)
-                        .join(', ');
-                      parts.push(bgList);
-                    }
-
-                    // Custom counts
-                    if (manualCustomCount > 0) {
-                      parts.push(`Manual Custom ×${manualCustomCount}`);
-                    }
-                    if (aiCustomCount > 0) {
-                      parts.push(`AI Custom ×${aiCustomCount}`);
-                    }
-
-                    return '<br>' + parts.join(', ');
-                  }
-                  return '';
-                })()}
-              </div>
-              <div style="font-family: monospace; font-size: 8px;">Party: ${state.partySize >= 10 ? '10+' : state.partySize} | $${state.totalPrice.toFixed(2)} | ${state.printQuantity}P ${state.emailAddresses.length}E</div>
-              <div style="font-family: monospace; font-size: 8px;">${date} ${time}</div>
-            </div>
-
-            ${state.emailAddresses.length > 0 ? `
-              <div style="border: 1px solid #000; padding: 6px; margin-bottom: 8px; font-size: 8px; background: white;">
-                <div style="font-weight: bold; margin-bottom: 4px;">Emails:</div>
-                ${(() => {
-                  // Split into two columns if more than 4 emails
-                  if (state.emailAddresses.length > 4) {
-                    const midpoint = Math.ceil(state.emailAddresses.length / 2);
-                    const leftColumn = state.emailAddresses.slice(0, midpoint);
-                    const rightColumn = state.emailAddresses.slice(midpoint);
-
-                    return `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                      <div>${leftColumn.map((emailObj, i) => `<div>${i + 1}. ${emailObj.value || '(blank)'}</div>`).join('')}</div>
-                      <div>${rightColumn.map((emailObj, i) => `<div>${midpoint + i + 1}. ${emailObj.value || '(blank)'}</div>`).join('')}</div>
-                    </div>`;
-                  } else {
-                    return state.emailAddresses.map((emailObj, i) => `<div>${i + 1}. ${emailObj.value || '(blank)'}</div>`).join('');
-                  }
-                })()}
-              </div>
-            ` : ''}
-
-            <div style="border: 2px solid #000; padding: 12px; margin-bottom: 12px; min-height: 100px; background: white;">
-              <div style="font-weight: bold; font-size: 12px; margin-bottom: 10px; text-align: center;">NOTES:</div>
-              ${(() => {
-                const promptEntries = state.aiPrompts
-                  .map((prompt, index) => ({ prompt, index }))
-                  .filter(entry => entry.prompt && entry.prompt.trim());
-
-                if (promptEntries.length > 0) {
-                  // Separate prompts into manual and AI
-                  const manualPrompts = [];
-                  const aiPrompts = [];
-
-                  promptEntries.forEach(entry => {
-                    const bg = state.selectedBackgrounds[entry.index];
-                    const isAI = bg && bg.id === 'ai-custom';
-                    const photoInfo = { photoNum: entry.index + 1, prompt: entry.prompt };
-
-                    if (isAI) {
-                      aiPrompts.push(photoInfo);
-                    } else {
-                      manualPrompts.push(photoInfo);
-                    }
-                  });
-
-                  let html = '';
-
-                  // Manual Custom box (if any)
-                  if (manualPrompts.length > 0) {
-                    html += `<div style="font-size: 9px; margin-bottom: 8px; padding: 6px; background: #fffacd; border: 1px solid #000;">
-                      <strong>MANUAL CUSTOM:</strong><br>
-                      ${manualPrompts.map(p => `Photo ${p.photoNum}: ${p.prompt}`).join('<br>')}
-                    </div>`;
-                  }
-
-                  // AI Custom box (if any)
-                  if (aiPrompts.length > 0) {
-                    html += `<div style="font-size: 9px; margin-bottom: 8px; padding: 6px; background: #e6f3ff; border: 1px solid #000;">
-                      <strong>AI CUSTOM:</strong><br>
-                      ${aiPrompts.map(p => `Photo ${p.photoNum}: ${p.prompt}`).join('<br>')}
-                    </div>`;
-                  }
-
-                  return html;
-                }
-                return '<div style="height: 70px;"></div>';
-              })()}
-            </div>
-
-            <!-- QR Code for Operator Dashboard -->
-            <div style="text-align: center; padding: 8px; background: white; border: 2px solid #000;">
-              <div style="font-weight: bold; font-size: 10px; margin-bottom: 6px;">OPERATOR: SCAN TO VIEW/UPDATE</div>
-              <div style="width: 90px; height: 90px; margin: 0 auto; background: white; display: flex; align-items: center; justify-content: center;">
-                <svg viewBox="0 0 29 29" style="width: 100%; height: 100%;">
-                  <rect width="29" height="29" fill="white"/>
-                  <path d="M0,0h7v7h-7zM8,0h1v1h1v1h-1v1h-1v-1h-1v1h-1v-2h2zM10,0h3v1h-1v1h-1v1h-1zM16,0h1v3h1v-1h1v-1h3v1h-1v1h-1v1h1v1h1v-1h1v2h-1v1h1v1h1v-1h1v-2h1v-3h1v7h-1v-1h-2v2h-1v-1h-1v-1h-1v1h-1v1h1v2h-1v1h-1v-2h-1v-1h-1v1h-1v-1h-1v1h-1v1h1v1h-1v1h-2v-1h-1v1h-1v-1h-1v-1h1v-1h-1v-1h2v-1h1v-1h1v-1h-2v-1h1v-1h-1v-1h1v-1h2v-2h2v-1h1v-1h-3v-1h-1v-1h1v-1h-1v-1h1v-1h2v1h1v-2h-2v-1h-1v-1h-1v-1h-1v-2h2v1h1v-1h2v-1h-2v-2h1v-1h-1v-1h-1v2h-1v1h-1v-1h-1v1h-1v-1h-2v-1h1v-1h-1v-1h1v-1h1zM14,1h1v1h-1zM22,0h7v7h-7zM1,1v5h5v-5zM9,2h1v1h-1zM11,2v1h-1v1h1v-1h1v-1zM15,2h1v1h-1zM23,1v5h5v-5zM2,2h3v3h-3zM18,2h1v2h-1zM24,2h3v3h-3zM10,4h1v2h-1v1h-1v-1h1zM16,4v1h-1v1h1v1h-2v-1h-1v1h-1v-1h-1v-1h3v-1zM19,5h1v1h-1zM8,6h1v1h-1zM20,6h1v2h-1zM5,7h2v1h1v1h-1v1h-1v-1h-2v1h-1v-1h-1v-1h2v-1h1zM13,7h2v2h-1v-1h-1zM9,8h1v1h-1zM0,9h1v1h1v1h1v1h-2v1h1v1h-1v2h1v-1h1v1h-1v1h-2v-3h1v-2h-1zM14,9h1v1h2v1h-2v1h-1v1h1v1h-1v1h-2v-1h-1v1h-1v-1h-1v-1h1v-1h-1v-1h3v1h1v-1h1zM18,9h1v1h1v-1h1v1h-1v2h1v-1h2v2h-1v-1h-1v3h-1v-2h-1v-1h-1v-1h1v-1h-1zM4,10h2v1h-2zM22,10v1h1v1h-1v1h-1v1h1v-1h1v3h-1v1h-1v-3h-1v-1h1v-2h-2v-1zM6,11h1v1h-1zM25,11h1v1h-1zM26,12h1v2h-1zM8,13h1v1h1v1h-2zM24,13h1v2h-1v1h-1v-1h1v-1h-1zM17,14h2v1h-2zM27,14h2v1h-2zM11,15h1v1h-1zM16,15h1v1h-1zM4,16h1v2h1v-1h1v-1h2v1h-1v1h-1v1h1v1h-1v1h-2v-1h-1v-1h1v-1h-1zM20,16h1v1h-1zM26,16h1v1h-1zM9,17h1v1h-1zM15,17h1v1h1v-1h1v1h-1v1h-1v1h-1v-1h1zM28,17h1v2h-1zM19,18h1v1h1v-1h3v1h-1v1h-1v-1h-2v1h-1v1h1v1h-2v-1h1v-1h-1v-1h1zM25,18h1v1h1v2h-1v-1h-1zM10,19h2v1h-1v1h-1zM27,19h1v2h-1zM13,20h2v1h-1v1h-1zM23,20h1v1h-1zM9,21h1v1h-1zM0,22h7v7h-7zM16,22h1v1h-1zM18,22h1v2h-1zM20,22h2v1h-2zM24,22h1v1h-1zM1,23v5h5v-5zM11,23h1v1h-1zM26,23h1v1h-1zM2,24h3v3h-3zM10,24h1v2h-1zM13,24h2v1h1v1h-1v1h-1v1h-1v-1h-1v-1h1zM21,24h1v1h-1zM23,24h2v1h1v1h-3v1h2v1h-3v1h4v-2h1v-1h-1v-1h1v-1h-1v-1h-3zM8,25h1v1h-1zM17,25v1h1v1h-2v-1h1zM20,25h1v3h-1zM28,25h1v4h-1zM9,26v1h-1v1h2v-2zM11,27h1v1h-1zM16,27h1v1h-1zM22,27h1v1h-1zM25,28h2v1h-2z" fill="black"/>
-                </svg>
-              </div>
-              <div style="font-size: 8px; margin-top: 4px; color: #666;">localhost:5000/operator<br>Order #${state.customerNumber}</div>
-            </div>
-          </div>
-        </div>
-
-        <div style="text-align: center; margin-top: 12px; display: flex; gap: 24px; justify-content: center; align-items: center;">
-          <button class="btn btn--gradient-primary btn--large" id="printBtn" style="font-size: 18px; padding: 14px 32px; min-height: 64px;">
-            <span style="font-size: 24px; margin-right: 8px;">🖨️</span>
-            <span>PRINT RECEIPTS</span>
-          </button>
-          <button class="btn btn--secondary btn--large" id="returnStartBtn" style="font-size: 18px; padding: 14px 32px; min-height: 64px;">
-            <span style="font-size: 24px; margin-right: 8px;">🏠</span>
-            <span>RETURN TO START</span>
-          </button>
-        </div>
-        <div class="no-print" style="text-align: center; margin-top: 8px; font-size: 13px; color: var(--color-gray-600);">Auto-return in <span id="countdown">30</span>s</div>
-        <script>
-          // Auto-print receipt on page load
-          setTimeout(() => {
-            const printBtn = document.getElementById('printBtn');
-            if (printBtn) printBtn.click();
-          }, 500);
-        </script>
-      </main>
-    </div>
-  `;
+function closeDialog(id) {
+  document.getElementById(id)?.close();
 }
 
-// ============================================
-// CUSTOM START OVER MODAL (MO10)
-// ============================================
 function showStartOverModal() {
-  // Create modal overlay
-  const modal = document.createElement('div');
-  modal.id = 'startOverModal';
-  modal.style.cssText = `
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.85);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-    opacity: 0;
-    transition: opacity 0.15s ease-out;
-    will-change: opacity;
-  `;
-
-  modal.innerHTML = `
-    <div class="card card--glass" style="max-width: 500px; padding: 40px; text-align: center; transform: translateY(20px); opacity: 0; transition: all 0.15s ease-out; will-change: transform, opacity;">
-      <div style="font-size: 56px; margin-bottom: 20px;">⚠️</div>
-      <h2 style="font-size: 28px; font-weight: bold; margin-bottom: 16px; color: white;">Start Over?</h2>
-      <p style="font-size: 16px; color: rgba(255,255,255,0.9); margin-bottom: 32px; line-height: 1.6;">
-        This will cancel your current session and you'll lose all progress.
-      </p>
-
-      <div style="display: flex; gap: 12px; justify-content: center;">
-        <button id="cancelStartOver" class="btn btn--outline" style="flex: 1; max-width: 200px; height: 60px; font-size: 16px; font-weight: bold; background: rgba(255,255,255,0.2); color: white; border-color: rgba(255,255,255,0.4);">
-          ← GO BACK
-        </button>
-        <button id="confirmStartOver" class="btn btn--danger btn--large" style="flex: 1; max-width: 200px; height: 60px; font-size: 16px; font-weight: bold; background: var(--color-error);">
-          ✕ START OVER
-        </button>
-      </div>
+  openDialog('startOverModal', 'dialog--glass', `
+    <p class="dialog__icon">${icon('warning')}</p>
+    <h2 class="dialog__title" id="startOverModalTitle">Start over?</h2>
+    <p>This clears your order so far.</p>
+    <div class="dialog__buttons">
+      <button class="btn btn--glass" id="cancelStartOver">Go back</button>
+      <button class="btn btn--danger" id="confirmStartOver">Start over</button>
     </div>
-  `;
+  `);
 
-  document.body.appendChild(modal);
-
-  // Trigger animation after append
-  requestAnimationFrame(() => {
-    modal.style.opacity = '1';
-    const card = modal.querySelector('.card');
-    if (card) {
-      card.style.transform = 'translateY(0)';
-      card.style.opacity = '1';
-    }
+  onClick('#cancelStartOver', () => closeDialog('startOverModal'));
+  onClick('#confirmStartOver', () => {
+    closeDialog('startOverModal');
+    navigateTo('attract');
   });
-
-  // Add click event to overlay (close on click outside)
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) {
-      closeStartOverModal();
-    }
-  });
-
-  // Attach button listeners
-  document.getElementById('cancelStartOver')?.addEventListener('click', closeStartOverModal);
-  document.getElementById('confirmStartOver')?.addEventListener('click', () => {
-    closeStartOverModal();
-    // navigateTo('attract') will reset ALL state automatically
-    navigateTo('attract', true);
-  });
-}
-
-function closeStartOverModal() {
-  const modal = document.getElementById('startOverModal');
-  if (modal) {
-    modal.style.animation = 'fadeOut 0.2s ease-out';
-    setTimeout(() => modal.remove(), 200);
-  }
 }
 
 // ============================================
 // RENDER FUNCTION
 // ============================================
+const SCREENS = {
+  attract: createAttractScreen,
+  welcome: createWelcomeScreen,
+  photoQuantity: createPhotoQuantityScreen,
+  background: createBackgroundScreen,
+  partySize: createPartySizeScreen,
+  delivery: createDeliveryScreen,
+  quantity: createQuantityScreen,
+  email: createEmailScreen,
+  name: createNameScreen,
+  photo: createPhotoScreen,
+  photoConfirm: createPhotoConfirmScreen,
+  review: createReviewScreen,
+  payment: createPaymentScreen,
+  processing: createProcessingScreen,
+  receipt: createReceiptScreen
+};
+
+let renderCount = 0;
+let shownAt = -Infinity;             // When the last new screen came up
+
 async function render() {
   const app = document.getElementById('app');
-  if (!app) return;
+  const count = ++renderCount;
+  const screen = state.currentScreen;
 
-  // Reset caps lock and shift when navigating to new screen
+  if (screen === 'processing' && !state.customerNumber) state.customerNumber = generateCustomerNumber();
+
+  const html = await SCREENS[screen]();
+  // The backgrounds may load slowly. Don't draw over a newer screen.
+  if (count !== renderCount) return;
+
+  // The same screen again, for example with another choice: keep the focus and the scroll position
+  const isSameScreen = app.dataset.screen === screen;
+  const focusedId = isSameScreen ? document.activeElement?.id : null;
+  const scrolled = [...app.querySelectorAll('[data-keep-scroll]')].map(element => [element.id, element.scrollTop]);
+
   capsLockEnabled = false;
   shiftEnabled = false;
-
-  let html = '';
-
-  switch(state.currentScreen) {
-    case 'attract':
-      html = createAttractScreen();
-      break;
-    case 'welcome':
-      html = createWelcomeScreen();
-      break;
-    case 'photoQuantity':
-      html = createPhotoQuantityScreen();
-      break;
-    case 'background':
-      html = await createBackgroundScreen();
-      break;
-    case 'partySize':
-      html = createPartySizeScreen();
-      break;
-    case 'delivery':
-      html = createDeliveryScreen();
-      break;
-    case 'quantity':
-      html = createQuantityScreen();
-      break;
-    case 'email':
-      html = createEmailScreen();
-      break;
-    case 'name':
-      html = createNameScreen();
-      break;
-    case 'review':
-      html = createReviewScreen();
-      break;
-    case 'payment':
-      html = createPaymentScreen();
-      break;
-    case 'photo':
-      html = createPhotoScreen();
-      break;
-    case 'photoConfirm':
-      html = createPhotoConfirmScreen();
-      break;
-    case 'processing':
-      html = createProcessingScreen();
-      break;
-    case 'receipt':
-      html = createReceiptScreen();
-      break;
-    default:
-      html = createAttractScreen();
-  }
-
-  // NO ANIMATION - instant screen updates (user requested removal of white flash)
   app.innerHTML = html;
+  // Where the tabs don't fit next to each other, bring the open one into view
+  app.querySelector('.tab[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   attachEventListeners();
 
-  // Batch 7: Trigger confetti on receipt screen
-  if (state.currentScreen === 'receipt') {
-    setTimeout(() => createConfetti(), 500);
+  if (isSameScreen) {
+    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+    scrolled.forEach(([id, top]) => {
+      const element = document.getElementById(id);
+      if (element) element.scrollTop = top;
+    });
+  } else {
+    if (app.dataset.screen) {
+      shownAt = performance.now();
+      focusScreen();
+    }
+    if (screen === 'processing') submitOrder();
+    if (screen === 'receipt') setTimeout(createConfetti, 500);
   }
 
-  // Reset inactivity timer on screen change
+  app.dataset.screen = screen;
   resetInactivityTimer();
+}
 
-  // DISABLED: No state persistence for kiosk mode - each customer starts fresh
-  // saveState();
+/** On a new screen, start at the question. With the on-screen keyboard, start in the field to type in. */
+function focusScreen() {
+  const fields = [...document.querySelectorAll('.input')];
+  if (fields.length > 0 && kioskKeyboard.matches) {
+    focusInput(fields.find(field => !field.value.trim()) || fields[0]);
+  } else {
+    document.querySelector('#app h1')?.focus({ preventScroll: true });
+  }
 }
 
 // ============================================
 // EVENT LISTENERS
 // ============================================
 function attachEventListeners() {
-  // ==================== START OVER BUTTON (All Screens) - CUSTOM MODAL (MO10) ====================
-  const startOverBtn = document.getElementById('startOverBtn');
-  if (startOverBtn) {
-    startOverBtn.addEventListener('click', () => {
-      showStartOverModal();
-    });
-  }
-
-  // ==================== PRICE BREAKDOWN BADGE (Expandable) ====================
-  const pricePreviewBadge = document.getElementById('pricePreviewBadge');
-  if (pricePreviewBadge) {
-    pricePreviewBadge.addEventListener('click', () => {
-      state.priceBreakdownExpanded = true;
-      render();
-    });
-  }
-
-  const collapseBreakdownBtn = document.getElementById('collapseBreakdownBtn');
-  if (collapseBreakdownBtn) {
-    collapseBreakdownBtn.addEventListener('click', () => {
-      state.priceBreakdownExpanded = false;
-      render();
-    });
-  }
-
-  // ==================== ATTRACT SCREEN ====================
-  const attractScreen = document.getElementById('attractScreen');
-  if (attractScreen) {
-    attractScreen.addEventListener('click', () => {
-      navigateTo('welcome');
-    });
-  }
-
-  // ==================== WELCOME SCREEN ====================
-  const startBtn = document.getElementById('startBtn');
-  if (startBtn) {
-    startBtn.addEventListener('click', () => {
-      // Clear welcome timer when user interacts
-      if (state.welcomeTimer) {
-        clearTimeout(state.welcomeTimer);
-        state.welcomeTimer = null;
-      }
-      navigateTo('photoQuantity');
-    });
-
-    // Start 30-second timeout timer to return to attract screen
-    if (state.welcomeTimer) {
-      clearTimeout(state.welcomeTimer);
-    }
-    state.welcomeTimer = setTimeout(() => {
-      navigateTo('attract', true);
-    }, 30000); // 30 seconds
-  }
-
-  // ==================== BACKGROUND SELECTION ====================
-  // Category tabs
-  const categoryTabs = document.querySelectorAll('.category-tab');
-  categoryTabs.forEach(tab => {
-    tab.addEventListener('click', () => {
-      const category = tab.dataset.category;
-
-      // Check if clicking the Custom tab
-      if (category === 'ai-custom') {
-        state.aiCustomSelected = true;
-        // Clear any regular background selection when switching to custom
-        state.selectedBackground = null;
-
-        // Set default mode based on which features are enabled
-        const hasCustom = state.config?.features?.customBackground;
-        const hasAI = state.config?.features?.aiCustom;
-        if (!hasCustom && hasAI) {
-          state.customMode = 'ai'; // AI only
-        } else if (hasCustom && !hasAI) {
-          state.customMode = 'manual'; // Manual only
-        }
-        // If both enabled, keep current mode (defaults to 'manual' from state init)
-      } else {
-        state.aiCustomSelected = false;
-        state.backgroundCategory = category;
-      }
-
-      render(); // Re-render to show new category or custom mode
-    });
+  // ==================== ALL SCREENS ====================
+  onClick('#backBtn', goBack);
+  onClick('#nextBtn', handleNext);
+  onClick('#startOverBtn', showStartOverModal);
+  onClick('#pricePreviewBadge', showPriceBreakdown);
+  onClick('.progress__step, .edit-btn', button => {
+    // Once the review was reached, "Continue" leads back to it
+    state.editing = state.visitedSteps.includes('review');
+    openStep(button.dataset.screen);
   });
 
-  // AI Custom textarea input handler
-  const aiPromptInput = document.getElementById('aiPromptInput');
-  if (aiPromptInput) {
-    // Auto-focus on page load
-    setTimeout(() => aiPromptInput.focus(), 100);
-
-    aiPromptInput.addEventListener('input', (e) => {
-      // Save the current prompt to the appropriate index
-      state.aiPrompts[state.currentPhotoIndex] = e.target.value;
-
-      // Don't re-render on every keystroke - just update the preview text directly
-      // This prevents losing focus
-      const previewArea = document.querySelector('.background-preview-area');
-      if (previewArea && state.aiCustomSelected) {
-        // Only update if we're showing the custom preview
-        const hasAI = state.config?.features?.aiCustom;
-        const hasCustom = state.config?.features?.customBackground;
-        const isAIMode = (hasAI && !hasCustom) || (hasAI && state.customMode === 'ai');
-        const icon = isAIMode ? '✨' : '👤';
-        const title = isAIMode ? 'AI Generated Background' : 'Custom Background Request';
-
-        if (e.target.value.trim()) {
-          previewArea.innerHTML = `
-            <div style="width: 100%; height: 100%; background: var(--gradient-primary); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; text-align: center; padding: 30px; box-shadow: var(--shadow-lg);">
-              <div>
-                <div style="font-size: 48px; margin-bottom: 16px;">${icon}</div>
-                <div style="font-size: 22px; font-weight: bold; color: white; margin-bottom: 12px;">${title}</div>
-                <div style="font-size: 16px; color: rgba(255,255,255,0.95); line-height: 1.6; max-width: 500px; margin-bottom: 12px; padding: 16px; background: rgba(0,0,0,0.2); border-radius: 8px;">
-                  "${e.target.value}"
-                </div>
-                <div style="font-size: 13px; color: rgba(255,255,255,0.8); line-height: 1.4;">
-                  ${isAIMode ?
-                    'Click "Generate & Continue" to create this image automatically and proceed' :
-                    'Your custom background will be created by our photographer based on this description'}
-                </div>
-              </div>
-            </div>
-          `;
-        }
-      }
-
-      // Update Continue/Next Photo button state
-      const nextBtn = document.getElementById('nextBtn');
-      if (nextBtn && state.aiCustomSelected) {
-        const hasPrompt = e.target.value && e.target.value.trim();
-        const hasAI = state.config?.features?.aiCustom;
-        const hasCustom = state.config?.features?.customBackground;
-        const isAIMode = (hasAI && !hasCustom) || (hasAI && state.customMode === 'ai');
-
-        if (hasPrompt) {
-          nextBtn.disabled = false;
-          nextBtn.style.opacity = '1';
-          nextBtn.style.cursor = 'pointer';
-
-          // Update button text based on context
-          const allBackgroundsSelected = state.useSameBackground ||
-            state.selectedBackgrounds.length === state.photoQuantity;
-
-          if (isAIMode) {
-            // AI mode text
-            if (!state.useSameBackground && state.photoQuantity > 1 && state.currentPhotoIndex < state.photoQuantity - 1) {
-              nextBtn.textContent = '✨ GENERATE NEXT PHOTO →';
-            } else if (allBackgroundsSelected) {
-              nextBtn.textContent = '✨ GENERATE & CONTINUE →';
-            }
-          } else {
-            // Manual custom mode text
-            if (!state.useSameBackground && state.photoQuantity > 1 && state.currentPhotoIndex < state.photoQuantity - 1) {
-              nextBtn.textContent = 'NEXT PHOTO →';
-            } else if (allBackgroundsSelected) {
-              nextBtn.textContent = 'CONTINUE →';
-            }
-          }
-        } else {
-          nextBtn.disabled = true;
-          nextBtn.style.opacity = '0.5';
-          nextBtn.style.cursor = 'not-allowed';
-          nextBtn.textContent = isAIMode ? 'ENTER PROMPT' : 'SELECT BACKGROUND';
-        }
-      }
-    });
-  }
-
-  // Clear prompt button
-  const clearPromptBtn = document.getElementById('clearPromptBtn');
-  if (clearPromptBtn) {
-    clearPromptBtn.addEventListener('click', () => {
-      // Clear the prompt only (keep the generated image)
-      state.aiPrompts[state.currentPhotoIndex] = '';
-      // Re-render to update UI
-      render();
-      // Focus the textarea
-      setTimeout(() => {
-        const textarea = document.getElementById('aiPromptInput');
-        if (textarea) textarea.focus();
-      }, 100);
-    });
-  }
-
-  // Custom mode selector buttons (Manual vs AI)
-  const customModeManual = document.getElementById('customModeManual');
-  if (customModeManual) {
-    customModeManual.addEventListener('click', () => {
-      state.customMode = 'manual';
-      render();
-    });
-  }
-
-  const customModeAI = document.getElementById('customModeAI');
-  if (customModeAI) {
-    customModeAI.addEventListener('click', () => {
-      state.customMode = 'ai';
-      render();
-    });
-  }
-
-  // Main action buttons (shown instead of Continue when AI image is generated)
-  const regenerateMainBtn = document.getElementById('regenerateMainBtn');
-  if (regenerateMainBtn) {
-    regenerateMainBtn.addEventListener('click', async () => {
-      const prompt = state.aiPrompts[state.currentPhotoIndex];
-      if (prompt && prompt.trim()) {
-        await generateAIBackground(prompt);
-      }
-    });
-  }
-
-  const useThisMainBtn = document.getElementById('useThisMainBtn');
-  if (useThisMainBtn) {
-    useThisMainBtn.addEventListener('click', async () => {
-      // Set the AI background for this photo
-      const hasAI = state.config?.features?.aiCustom;
-      const hasCustom = state.config?.features?.customBackground;
-      const isAIMode = (hasAI && !hasCustom) || (hasAI && state.customMode === 'ai');
-
-      if (isAIMode) {
-        // Store as AI custom background
-        if (!state.useSameBackground && state.photoQuantity > 1) {
-          state.selectedBackgrounds[state.currentPhotoIndex] = {
-            id: 'ai-custom',
-            name: 'AI Custom Background',
-            category: 'Custom',
-            customText: state.aiPrompts[state.currentPhotoIndex]
-          };
-        } else {
-          state.selectedBackground = 'ai-custom';
-          state.backgroundName = 'AI Custom Background';
-        }
-
-        // Handle multi-photo mode - check if we need to go to next photo
-        if (!state.useSameBackground && state.photoQuantity > 1) {
-          if (state.currentPhotoIndex < state.photoQuantity - 1) {
-            // Move to next photo for background selection
-            state.currentPhotoIndex++;
-            render();
-            return;
-          }
-        }
-
-        // All photos configured - proceed to party size
-        navigateTo('partySize');
-      }
-    });
-  }
-
-  // Generate AI Background button
-  const generateAIBtn = document.getElementById('generateAIBackground');
-  if (generateAIBtn) {
-    generateAIBtn.addEventListener('click', async () => {
-      const prompt = state.aiPrompts[state.currentPhotoIndex];
-      if (!prompt || !prompt.trim()) return;
-
-      // TODO: Call AI generation API when ready
-      await generateAIBackground(prompt);
-    });
-  }
-
-  // Background selection buttons
-  const backgroundBtns = document.querySelectorAll('.background-btn');
-  backgroundBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      // Keep ID as string if it's not a pure number (filesystem IDs like "file-0")
-      const bgId = id === 'custom' ? 'custom' : (isNaN(parseInt(id)) ? id : parseInt(id));
-      const bgName = btn.dataset.name;
-
-      // Handle based on mode
-      if (state.useSameBackground) {
-        // Single background for all photos - allow deselect
-        if (state.selectedBackground === bgId) {
-          // Deselect
-          state.selectedBackground = null;
-          state.backgroundName = '';
-        } else {
-          // Select
-          state.selectedBackground = bgId;
-          state.backgroundName = bgName;
-        }
-      } else {
-        // Different background per photo
-        const currentBg = state.selectedBackgrounds[state.currentPhotoIndex];
-
-        // Check if clicking same background (deselect)
-        if (currentBg && currentBg.id === bgId) {
-          // Deselect - remove from array
-          state.selectedBackgrounds.splice(state.currentPhotoIndex, 1);
-          state.selectedBackground = null;
-          state.backgroundName = '';
-        } else {
-          // Select new background
-          const bgData = { id: bgId, name: bgName, category: state.backgroundCategory };
-          state.selectedBackgrounds[state.currentPhotoIndex] = bgData;
-          state.selectedBackground = bgId;
-          state.backgroundName = bgName;
-        }
-      }
-
-      // Re-render to update UI including undo button, progress bars, etc.
-      render();
-    });
+  // ==================== ATTRACT AND WELCOME SCREEN ====================
+  document.getElementById('attractScreen')?.addEventListener('click', event => {
+    if (!event.target.closest('a')) navigateTo('welcome');
   });
+  onClick('#startBtn', () => navigateTo('photoQuantity'));
 
   // ==================== PHOTO QUANTITY ====================
-  const photoQuantityBtns = document.querySelectorAll('.photo-quantity-btn');
-  photoQuantityBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const newQuantity = parseInt(btn.dataset.quantity);
+  onClick('.photo-quantity-btn', button => {
+    const quantity = parseInt(button.dataset.quantity);
+    if (quantity === state.photoQuantity) return;
 
-      // If quantity changed, reset backgrounds
-      if (newQuantity !== state.photoQuantity) {
-        state.selectedBackground = null;
-        state.selectedBackgrounds = [];
-        state.backgroundName = '';
-        state.currentPhotoIndex = 0;
-      }
-
-      // Update state
-      state.photoQuantity = newQuantity;
-
-      // Re-render to update button highlighting and preview text
-      render();
-    });
+    // Another number of photos needs another set of backgrounds
+    state.photoQuantity = quantity;
+    state.useSameBackground = false;
+    state.selectedBackgrounds = [];
+    state.aiPrompts = [];
+    state.aiGeneratedImages = [];
+    state.isGenerating = false;
+    render();
   });
 
-  // Clear background button
-  const clearBackgroundBtn = document.getElementById('clearBackgroundBtn');
-  if (clearBackgroundBtn) {
-    clearBackgroundBtn.addEventListener('click', () => {
-      // In multi-photo mode, go back to previous photo
-      if (!state.useSameBackground && state.photoQuantity > 1) {
-        if (state.currentPhotoIndex > 0) {
-          // Remove all backgrounds from current index onwards (going backwards)
-          state.selectedBackgrounds.splice(state.currentPhotoIndex);
-
-          // Go back to previous photo
-          state.currentPhotoIndex--;
-
-          // Remove the background at the previous photo index (unselect it)
-          if (state.selectedBackgrounds[state.currentPhotoIndex]) {
-            state.selectedBackgrounds.splice(state.currentPhotoIndex, 1);
-          }
-
-          // Clear the current selection
-          state.selectedBackground = null;
-          state.backgroundName = '';
-        }
-      }
-      render();
-    });
-  }
-
-  // Same background checkbox
-  const sameBackgroundCheckbox = document.getElementById('sameBackgroundCheckbox');
-  if (sameBackgroundCheckbox) {
-    sameBackgroundCheckbox.addEventListener('change', () => {
-      state.useSameBackground = sameBackgroundCheckbox.checked;
-
-      // Reset backgrounds if switching modes
-      if (state.useSameBackground) {
-        // Keep only the first background if we have one selected
-        if (state.selectedBackgrounds.length > 0) {
-          state.selectedBackground = state.selectedBackgrounds[0].id;
-          state.backgroundName = state.selectedBackgrounds[0].name;
-        }
-        state.selectedBackgrounds = [];
-        state.currentPhotoIndex = 0;
-      } else {
-        // Initialize array for multiple backgrounds
-        state.selectedBackgrounds = [];
-        state.currentPhotoIndex = 0;
-      }
-
-      // Re-render to update preview text
-      render();
-    });
-  }
-
-  // ==================== PARTY SIZE ====================
-  const partySizeBtns = document.querySelectorAll('.party-size-btn');
-  partySizeBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Update state
-      state.partySize = parseInt(btn.dataset.size);
-
-      // Re-render to update button highlighting (no flashbang since we removed it)
-      render();
-    });
+  // ==================== BACKGROUND SELECTION ====================
+  onClick('.category-tab', button => {
+    state.aiCustomSelected = button.dataset.category === 'ai-custom';
+    if (!state.aiCustomSelected) state.backgroundCategory = button.dataset.category;
+    const grid = document.getElementById('backgroundGrid');
+    if (grid) grid.scrollTop = 0;
+    render();
   });
 
-  // ==================== DELIVERY METHOD ====================
-  const deliveryBtns = document.querySelectorAll('.delivery-btn');
-  deliveryBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Update state
-      state.deliveryMethod = btn.dataset.method;
-
-      // Reset quantities when delivery method changes (C6: Clear email objects)
-      if (state.deliveryMethod === 'print') {
-        state.emailAddresses = [];
-      } else if (state.deliveryMethod === 'email') {
-        state.printQuantity = 0;
-      }
-
-      // FIX: Re-render to update active states (no image flicker on this page)
-      render();
-    });
+  onClick('.background-btn', button => {
+    // A second press takes the choice back
+    const isChosen = button.getAttribute('aria-pressed') === 'true';
+    state.selectedBackgrounds[getPhotoIndex()] = isChosen ? null : { id: button.dataset.id, name: button.dataset.name };
+    render();
   });
 
-  // ==================== QUANTITY SELECTION ====================
-  const quantityBtns = document.querySelectorAll('.quantity-btn');
-  console.log('[Event Listeners] Found', quantityBtns.length, 'quantity buttons');
-  quantityBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const quantity = parseInt(btn.dataset.quantity);
-      const type = btn.dataset.type;
-      console.log('[Quantity Button Click]', type, quantity);
-
-      // Update state
-      if (type === 'print') {
-        state.printQuantity = quantity;
-        console.log('[State Update] printQuantity set to:', quantity, 'photoQuantity:', state.photoQuantity);
-      } else if (type === 'email') {
-        state.emailQuantity = quantity;
-      }
-
-      // Update button styles without re-rendering entire screen
-      quantityBtns.forEach(otherBtn => {
-        const otherQuantity = parseInt(otherBtn.dataset.quantity);
-        const isSelected = otherQuantity === quantity && otherBtn.dataset.type === type;
-
-        // Update border
-        otherBtn.style.border = isSelected ? '4px solid var(--color-success)' : '4px solid var(--color-border)';
-
-        // Update background
-        otherBtn.style.background = isSelected ? 'linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%)' : 'white';
-
-        // Update box-shadow
-        otherBtn.style.boxShadow = isSelected ? '0 0 0 6px rgba(16,185,129,0.3), var(--shadow-xl)' : 'var(--shadow-md)';
-
-        // Update all child divs by getting them as an array
-        const allDivs = Array.from(otherBtn.querySelectorAll('div'));
-
-        allDivs.forEach(div => {
-          const fontSize = parseInt(window.getComputedStyle(div).fontSize);
-
-          // The number (48px font)
-          if (fontSize === 48) {
-            div.style.color = isSelected ? 'white' : 'var(--color-gray-900)';
-            div.style.textShadow = isSelected ? '0 2px 8px rgba(0,0,0,0.3)' : 'none';
-          }
-          // The divider (2px height)
-          else if (div.style.height === '2px') {
-            div.style.background = isSelected ? 'rgba(255,255,255,0.5)' : 'var(--color-border)';
-          }
-          // The price (28px font)
-          else if (fontSize === 28) {
-            div.style.color = isSelected ? 'white' : 'var(--color-success)';
-            div.style.textShadow = isSelected ? '0 2px 10px rgba(0,0,0,0.4)' : 'none';
-          }
-          // The "per print" text (12px font)
-          else if (fontSize === 12) {
-            div.style.color = isSelected ? 'white' : 'var(--color-gray-500)';
-            div.style.textShadow = isSelected ? '0 1px 4px rgba(0,0,0,0.3)' : 'none';
-          }
-          // The calculation text (11px font)
-          else if (fontSize === 11) {
-            div.style.color = isSelected ? 'white' : 'var(--color-gray-400)';
-            div.style.textShadow = isSelected ? '0 1px 4px rgba(0,0,0,0.4)' : 'none';
-          }
-        });
-      });
-
-      // Update price preview badge
-      updatePricePreview();
-
-      // Enable continue button
-      const nextBtn = document.getElementById('nextBtn');
-      if (nextBtn) {
-        nextBtn.disabled = false;
-      }
-    });
+  document.querySelectorAll('.background-btn__photo').forEach(img => {
+    img.addEventListener('error', useFullPhoto, { once: true });
   });
 
-  // ==================== EMAIL ENTRY (C6: Updated for unique IDs) ====================
-  const emailInputs = document.querySelectorAll('.email-input');
-  emailInputs.forEach(input => {
-    // Track focused input for keyboard targeting
-    input.addEventListener('focus', (e) => {
-      state.focusedInputId = e.target.id;
-    });
-
-    input.addEventListener('input', (e) => {
-      const emailId = e.target.dataset.emailId;
-      const emailObj = state.emailAddresses.find(email => email.id === emailId);
-      if (emailObj) {
-        emailObj.value = e.target.value;
-      }
-      // Batch 6: Update price preview on email input change
-      updatePricePreview();
-    });
+  // Undo: forget this photo's background and the one before, and go back there
+  onClick('#clearBackgroundBtn', () => {
+    state.selectedBackgrounds[state.currentPhotoIndex] = null;
+    state.currentPhotoIndex--;
+    state.selectedBackgrounds[state.currentPhotoIndex] = null;
+    render();
   });
 
-  // Add email button (with real-time pricing and duplicate prevention - T3)
-  const addEmailBtn = document.getElementById('addEmailBtn');
-  if (addEmailBtn) {
-    addEmailBtn.addEventListener('click', () => {
-      // Before adding, save all current input values to state (in case they weren't saved yet)
-      const allEmailInputs = document.querySelectorAll('.email-input');
-      allEmailInputs.forEach(input => {
-        const emailId = input.dataset.emailId;
-        const emailObj = state.emailAddresses.find(email => email.id === emailId);
-        if (emailObj) {
-          emailObj.value = input.value;
-        }
-      });
-
-      // Now find first empty input in state
-      let targetEmailId = null;
-      for (let emailObj of state.emailAddresses) {
-        if (!emailObj.value || !emailObj.value.trim()) {
-          targetEmailId = emailObj.id;
-          break;
-        }
-      }
-
-      // Add new email
-      const newEmailId = generateEmailId();
-      state.emailAddresses.push({ id: newEmailId, value: '' });
-
-      // If no empty input was found, focus the new one. Otherwise focus the first empty one.
-      state.focusedInputId = targetEmailId || newEmailId;
-
-      render();
-
-      // After render, focus the target input
-      setTimeout(() => {
-        const targetInput = document.getElementById(state.focusedInputId);
-        if (targetInput) {
-          targetInput.focus();
-          targetInput.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      }, 50);
-    });
-  }
-
-  // Validate for duplicates on blur (T3)
-  emailInputs.forEach(input => {
-    input.addEventListener('blur', (e) => {
-      const currentEmail = e.target.value.trim().toLowerCase();
-      if (!currentEmail) return;
-
-      const currentEmailId = e.target.dataset.emailId;
-      const hasDuplicate = state.emailAddresses.some(emailObj =>
-        emailObj.id !== currentEmailId && emailObj.value.trim().toLowerCase() === currentEmail
-      );
-
-      if (hasDuplicate) {
-        // Show warning styling
-        e.target.style.borderColor = 'var(--color-warning)';
-        e.target.style.background = 'rgba(255, 193, 7, 0.1)';
-
-        // Show temporary message
-        const warning = document.createElement('div');
-        warning.textContent = 'This email is already added';
-        warning.style.cssText = 'color: var(--color-warning); font-size: 12px; margin-top: 4px;';
-        e.target.parentElement.appendChild(warning);
-
-        setTimeout(() => {
-          warning.remove();
-          e.target.style.borderColor = '';
-          e.target.style.background = '';
-        }, 3000);
-      }
-    });
+  document.getElementById('sameBackgroundCheckbox')?.addEventListener('change', event => {
+    // Keep the background that's on the screen for all photos, or start again with photo 1
+    const photoIndex = getPhotoIndex();
+    const current = getBackground(photoIndex);
+    state.useSameBackground = event.target.checked;
+    state.selectedBackgrounds = current ? [current] : [];
+    state.aiPrompts = [state.aiPrompts[photoIndex]];
+    state.aiGeneratedImages = [state.aiGeneratedImages[photoIndex]];
+    state.currentPhotoIndex = 0;
+    render();
   });
 
-  // Remove email buttons (with real-time pricing)
-  const removeEmailBtns = document.querySelectorAll('.remove-email-btn');
-  removeEmailBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const emailId = btn.dataset.emailId;
-      state.emailAddresses = state.emailAddresses.filter(email => email.id !== emailId);
-      render();
-    });
+  // ==================== CUSTOM BACKGROUND ====================
+  /** Another idea needs another picture */
+  const setIdea = text => {
+    const photoIndex = getPhotoIndex();
+    state.aiPrompts[photoIndex] = text;
+    state.aiGeneratedImages[photoIndex] = null;
+    state.aiError = '';
+    if (getBackground(photoIndex)?.id === 'ai-custom') state.selectedBackgrounds[photoIndex] = null;
+  };
+
+  // The drawn keyboard leaves with the cursor, and then these buttons move. So a press doesn't take the cursor away.
+  document.querySelectorAll('.idea, #clearPromptBtn').forEach(button => {
+    button.addEventListener('mousedown', event => event.preventDefault());
   });
 
-  // On-screen keyboard
+  onClick('.idea', button => {
+    document.getElementById('aiPromptInput').blur();
+    setIdea(button.textContent.trim());
+    render();
+  });
+
+  onClick('#anotherIdeaBtn', () => {
+    setIdea('');
+    render().then(() => document.getElementById('idea-0')?.focus({ preventScroll: true }));
+  });
+
+  document.getElementById('aiPromptInput')?.addEventListener('input', event => {
+    const photoIndex = getPhotoIndex();
+    setIdea(event.target.value);
+
+    // Only draw the parts that change, so the cursor stays where it is
+    document.getElementById('aiProblem')?.setAttribute('hidden', '');
+    document.querySelectorAll('.idea').forEach(idea => idea.setAttribute('aria-pressed', idea.textContent.trim() === event.target.value.trim()));
+    document.getElementById('backgroundPreview').innerHTML = createCustomPreview(photoIndex);
+    const nextBtn = document.getElementById('nextBtn');
+    if (nextBtn) {
+      const isPerPhoto = state.photoQuantity > 1 && !state.useSameBackground;
+      nextBtn.closest('.actions').innerHTML = createBackgroundButtons(null, isPerPhoto);
+      onClick('#nextBtn', handleNext);
+    }
+  });
+
+  // The drawn keyboard comes up with the cursor. Show all of it.
+  document.getElementById('aiPromptInput')?.addEventListener('focus', () => {
+    document.querySelector('.custom--ai .keyboard')?.scrollIntoView({ block: 'nearest' });
+  });
+
+  onClick('#clearPromptBtn', () => {
+    const input = document.getElementById('aiPromptInput');
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    focusInput(input);
+  });
+
+  onClick('#customModeManual, #customModeAI', button => {
+    state.customMode = button.id === 'customModeAI' ? 'ai' : 'manual';
+    render();
+  });
+
+  onClick('#useThisMainBtn', () => {
+    chooseCustomBackground();
+    goToNextPhoto();
+  });
+
+  // ==================== PARTY SIZE, DELIVERY, PRINTS, PAYMENT ====================
+  onClick('.party-size-btn', button => {
+    state.partySize = parseInt(button.dataset.size);
+    render();
+  });
+
+  onClick('.delivery-btn', button => {
+    state.deliveryMethod = button.dataset.method;
+    if (!wantsPrints()) state.printQuantity = 0;
+    if (!wantsEmail()) state.emailAddresses = [];
+    render();
+  });
+
+  onClick('.quantity-btn', button => {
+    state.printQuantity = parseInt(button.dataset.quantity);
+    render();
+  });
+
+  onClick('.payment-btn', button => {
+    state.paymentMethod = button.dataset.method;
+    render();
+  });
+
+  // ==================== TEXT FIELDS ====================
+  document.querySelectorAll('.input').forEach(input => {
+    // The on-screen keyboard types into the field that was used last
+    input.addEventListener('focus', () => { state.focusedInputId = input.id; });
+  });
   attachKeyboardListeners();
 
-  // ==================== NAME ENTRY ====================
   const nameInput = document.getElementById('nameInput');
-  if (nameInput) {
-    // AUTO-FOCUS: Focus input after render (M7)
-    setTimeout(() => {
-      state.focusedInputId = nameInput.id;
-      nameInput.focus();
-    }, 100);
+  nameInput?.addEventListener('input', () => { state.customerName = nameInput.value; });
+  nameInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') handleNext();
+  });
 
-    nameInput.addEventListener('focus', (e) => {
-      state.focusedInputId = e.target.id;
+  document.querySelectorAll('.email-input').forEach(input => {
+    input.addEventListener('input', () => {
+      state.emailAddresses.find(email => email.id === input.id).value = input.value;
+      hideEmailProblem();
+      updatePricePreview();
     });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') handleNext();
+    });
+  });
 
-    nameInput.addEventListener('input', (e) => {
-      state.customerName = e.target.value;
-    });
-    nameInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter') {
-        const nextBtn = document.getElementById('nextBtn');
-        nextBtn?.click();
-      }
-    });
-  }
+  onClick('#addEmailBtn', () => {
+    const empty = state.emailAddresses.find(email => !email.value.trim());
+    const id = empty ? empty.id : addEmailField();
+    render().then(() => focusInput(document.getElementById(id)));
+  });
 
-  // AUTO-FOCUS: Email inputs (M7) (C6: Using unique ID)
-  // Only auto-focus if we haven't already set a specific focus target
-  if (!state.focusedInputId) {
-    const firstEmailInput = document.getElementById(state.emailAddresses[0]?.id);
-    if (firstEmailInput) {
-      setTimeout(() => {
-        state.focusedInputId = firstEmailInput.id;
-        firstEmailInput.focus();
-      }, 100);
-    }
-  } else {
-    // We have a specific focus target, focus it
-    const targetInput = document.getElementById(state.focusedInputId);
-    if (targetInput) {
-      setTimeout(() => {
-        targetInput.focus();
-      }, 100);
-    }
-  }
+  onClick('.remove-email-btn', button => {
+    state.emailAddresses = state.emailAddresses.filter(email => email.id !== button.dataset.emailId);
+    render().then(() => focusInput(document.querySelector('.email-row:last-child .email-input')));
+  });
 
-  // ==================== BACK BUTTON (M2: Using History Stack) ====================
-  const backBtn = document.getElementById('backBtn');
-  if (backBtn) {
-    backBtn.addEventListener('click', () => {
-      // Stop webcam if on photo screen
-      if (state.currentScreen === 'photo') {
-        stopWebcam();
-      }
-      goBack();
-    });
-  }
+  onClick('#exampleEmailBtn', () => {
+    const index = state.emailAddresses.findIndex(email => !email.value.trim());
+    if (index !== -1) state.emailAddresses[index].value = index === 0 ? 'alex@example.com' : `alex${index + 1}@example.com`;
+    render();
+  });
+
+  // ==================== ID PHOTO ====================
+  if (document.getElementById('webcamVideo')) startWebcam();
+
+  onClick('#toggleCameraBtn', () => {
+    state.useCamera = !state.useCamera;
+    if (!state.useCamera) stopWebcam();
+    render();
+  });
+  onClick('#captureBtn', () => {
+    state.customerPhoto = usesCamera() ? capturePhoto() : EXAMPLE_PHOTO;
+    navigateTo('photoConfirm');
+  });
+  onClick('#retakeBtn', () => {
+    state.customerPhoto = null;
+    navigateTo('photo');
+  });
+  onClick('#usePhotoBtn', goNext);
 
   // ==================== REVIEW SCREEN ====================
-  const editBtns = document.querySelectorAll('.edit-btn');
-  editBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const targetScreen = btn.dataset.screen;
-      navigateTo(targetScreen);
-    });
+  onClick('#confirmBtn', () => {
+    state.reviewedOnce = true;
+    goNext();
   });
-
-  // ==================== PROGRESS BAR NAVIGATION ====================
-  const progressSteps = document.querySelectorAll('.progress__step[data-screen]');
-  progressSteps.forEach(step => {
-    step.addEventListener('click', () => {
-      const targetScreen = step.dataset.screen;
-      navigateTo(targetScreen);
-    });
+  document.getElementById('marketingOptIn')?.addEventListener('change', event => {
+    state.marketingOptIn = event.target.checked;
   });
-
-  const confirmBtn = document.getElementById('confirmBtn');
-  if (confirmBtn) {
-    confirmBtn.addEventListener('click', () => {
-      state.reviewedOnce = true;
-      navigateTo('payment');
-    });
-  }
-
-  // Marketing opt-in checkbox
-  const marketingOptInCheckbox = document.getElementById('marketingOptIn');
-  if (marketingOptInCheckbox) {
-    marketingOptInCheckbox.addEventListener('change', (e) => {
-      state.marketingOptIn = e.target.checked;
-    });
-  }
-
-  // ==================== PAYMENT SCREEN ====================
-  const paymentBtns = document.querySelectorAll('.payment-btn');
-  paymentBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Update state
-      state.paymentMethod = btn.dataset.method;
-
-      // Update UI without re-rendering
-      paymentBtns.forEach(b => b.classList.remove('card--selected'));
-      btn.classList.add('card--selected');
-
-      // Enable next button
-      const nextBtn = document.getElementById('nextBtn');
-      if (nextBtn) nextBtn.disabled = false;
-    });
-  });
-
-  // ==================== PHOTO SCREEN ====================
-  const captureBtn = document.getElementById('captureBtn');
-  if (captureBtn) {
-    // Start webcam when photo screen loads
-    startWebcam();
-
-    captureBtn.addEventListener('click', () => {
-      // Capture photo from webcam
-      const photoData = capturePhoto();
-
-      if (photoData) {
-        state.customerPhoto = photoData;
-        state.photoCaptured = true;
-
-        // Stop webcam
-        stopWebcam();
-
-        // IMPROVED: Show confirmation screen instead of auto-advancing
-        navigateTo('photoConfirm');
-      } else {
-        alert('Failed to capture photo. Please try again.');
-      }
-    });
-  }
-
-  // Camera retry and skip buttons are now handled directly in startWebcam() error handler
-
-  // ==================== PHOTO CONFIRMATION SCREEN ====================
-  const retakeBtn = document.getElementById('retakeBtn');
-  if (retakeBtn) {
-    retakeBtn.addEventListener('click', () => {
-      state.customerPhoto = null;
-      state.photoCaptured = false;
-      navigateTo('photo');
-    });
-  }
-
-  const usePhotoBtn = document.getElementById('usePhotoBtn');
-  if (usePhotoBtn) {
-    usePhotoBtn.addEventListener('click', () => {
-      // Advance to review
-      navigateTo('review');
-    });
-  }
-
-  // Skip camera button - also goes to review
-  const skipCameraFromError = document.getElementById('skipCamera');
-  if (skipCameraFromError) {
-    skipCameraFromError.addEventListener('click', () => {
-      state.customerPhoto = null;
-      stopWebcam();
-      navigateTo('review');
-    });
-  }
-
-  // Old processing code (now unused here but kept for reference)
-  if (false) {
-    usePhotoBtn.addEventListener('click', () => {
-      // Advance to processing
-      navigateTo('processing');
-
-      // Auto-advance to receipt after 3 seconds
-      setTimeout(() => {
-        navigateTo('receipt');
-      }, 3000);
-    });
-  }
 
   // ==================== RECEIPT SCREEN ====================
-  const printBtn = document.getElementById('printBtn');
-  if (printBtn) {
-    printBtn.addEventListener('click', () => {
-      window.print();
-    });
-  }
+  onClick('#printBtn', () => window.print());
+  onClick('#returnStartBtn', () => navigateTo('attract'));
+}
 
-  // FIX: Add event listener for Return to Start button
-  const returnStartBtn = document.getElementById('returnStartBtn');
-  if (returnStartBtn) {
-    returnStartBtn.addEventListener('click', () => {
-      // navigateTo('attract') will reset ALL state automatically
-      navigateTo('attract', true);
-    });
-  }
-
-  const countdownEl = document.getElementById('countdown');
-  if (countdownEl) {
-    let timeLeft = 60; // IMPROVED: Increased from 30 to 60 seconds (MO7)
-    const countdownInterval = setInterval(() => {
-      timeLeft--;
-      if (countdownEl) countdownEl.textContent = timeLeft.toString();
-
-      if (timeLeft <= 0) {
-        clearInterval(countdownInterval);
-        // navigateTo('attract') will reset ALL state automatically
-        navigateTo('attract', true);
-      }
-    }, 1000);
-
-    // IMPROVED: Reset timer on user interaction (MO7)
-    const resetTimer = () => {
-      timeLeft = 60;
-    };
-
-    // Reset on any interaction
-    document.addEventListener('mousemove', resetTimer, { once: false, passive: true });
-    document.addEventListener('touchstart', resetTimer, { once: false, passive: true });
-    document.addEventListener('click', resetTimer, { once: false, passive: true });
-
-    // Clean up event listeners when countdown finishes
-    setTimeout(() => {
-      document.removeEventListener('mousemove', resetTimer);
-      document.removeEventListener('touchstart', resetTimer);
-      document.removeEventListener('click', resetTimer);
-    }, 60000);
-  }
-
-  // ==================== NEXT BUTTON ====================
-  const nextBtn = document.getElementById('nextBtn');
-  if (nextBtn) {
-    nextBtn.addEventListener('click', async () => {
-      // Navigate forward through the flow
-      if (state.currentScreen === 'photoQuantity') {
-        navigateTo('background');
-      } else if (state.currentScreen === 'background') {
-        // Set background data for custom mode
-        if (state.aiCustomSelected) {
-          const hasCustom = state.config?.features?.customBackground;
-          const hasAI = state.config?.features?.aiCustom;
-
-          // Determine if AI or manual mode
-          const isAIMode = (hasAI && !hasCustom) || (hasAI && state.customMode === 'ai');
-
-          if (isAIMode) {
-            state.selectedBackground = 'ai-custom';
-            state.backgroundName = 'AI Custom Background';
-
-            // Trigger AI generation for current photo's prompt
-            const currentPrompt = state.aiPrompts[state.currentPhotoIndex];
-            if (currentPrompt && currentPrompt.trim()) {
-              // Check if AI background already generated for this photo
-              if (!state.aiGeneratedImages[state.currentPhotoIndex]) {
-                // Generate and wait for user to review
-                await generateAIBackground(currentPrompt);
-                return; // Don't proceed - let user review the generated image
-              }
-              // If already generated, user clicked "Use This" - proceed normally
-            }
-          } else {
-            state.selectedBackground = 'custom';
-            state.backgroundName = 'Custom Background';
-          }
-
-          // For multi-photo mode, add to selectedBackgrounds array
-          if (!state.useSameBackground && state.photoQuantity > 1) {
-            state.selectedBackgrounds[state.currentPhotoIndex] = {
-              id: state.selectedBackground,
-              name: state.backgroundName,
-              category: 'Custom'
-            };
-          }
-        }
-
-        // Handle multi-photo background selection
-        if (!state.useSameBackground && state.photoQuantity > 1) {
-          // Check if we need to go to next photo
-          if (state.currentPhotoIndex < state.photoQuantity - 1) {
-            // Move to next photo for background selection
-            state.currentPhotoIndex++;
-            render(); // Re-render background screen for next photo
-            return; // Don't navigate away
-          }
-        }
-        // Continue to party size
-        navigateTo('partySize');
-      } else if (state.currentScreen === 'partySize') {
-        // Check if we need to show delivery screen or skip it
-        const printsEnabled = state.config?.features?.prints === true || state.config?.features?.prints === 1;
-        const emailEnabled = state.config?.features?.email === true || state.config?.features?.email === 1;
-
-        // If both are enabled, show delivery screen
-        if (printsEnabled && emailEnabled) {
-          navigateTo('delivery');
-        }
-        // If only prints enabled, auto-select and skip to quantity
-        else if (printsEnabled && !emailEnabled) {
-          state.deliveryMethod = 'print';
-          navigateTo('quantity');
-        }
-        // If only email enabled, auto-select and skip to email
-        else if (!printsEnabled && emailEnabled) {
-          state.deliveryMethod = 'email';
-          navigateTo('email');
-        }
-        // If neither enabled (shouldn't happen), default to delivery screen
-        else {
-          navigateTo('delivery');
-        }
-      } else if (state.currentScreen === 'delivery') {
-        // If email only, skip quantity and go straight to email
-        if (state.deliveryMethod === 'email') {
-          navigateTo('email');
-        } else {
-          navigateTo('quantity');
-        }
-      } else if (state.currentScreen === 'quantity') {
-        // Go to email entry directly (no quantity selection)
-        if (state.deliveryMethod === 'email' || state.deliveryMethod === 'both') {
-          navigateTo('email');
-        } else {
-          navigateTo('name');
-        }
-      } else if (state.currentScreen === 'email') {
-        navigateTo('name');
-      } else if (state.currentScreen === 'name') {
-        const nameInput = document.getElementById('nameInput');
-        state.customerName = nameInput?.value || 'Guest';
-
-        // Skip photo screen if webcam is disabled
-        const webcamEnabled = state.config?.features?.webcam !== false;
-        if (webcamEnabled) {
-          navigateTo('photo');
-        } else {
-          navigateTo('review');
-        }
-      } else if (state.currentScreen === 'payment') {
-        navigateTo('processing');
-      }
-    });
-  }
-
-  // ==================== AUTO-FOCUS FOR TEXT INPUTS ====================
-  // Auto-focus the main input field for screens with keyboards
-  setTimeout(() => {
-    let inputToFocus = null;
-
-    // Priority order: find the primary input for each screen
-    if (state.currentScreen === 'name') {
-      inputToFocus = document.getElementById('nameInput');
-    } else if (state.currentScreen === 'email') {
-      // Focus first email input or first empty one
-      const emailInputs = document.querySelectorAll('.email-input');
-      if (emailInputs.length > 0) {
-        // Find first empty input, or use first input
-        inputToFocus = Array.from(emailInputs).find(input => !input.value.trim()) || emailInputs[0];
-      }
-    } else if (state.currentScreen === 'background' && state.aiCustomSelected) {
-      // Already handled in the aiPromptInput event listener setup
-      inputToFocus = null;
+/** The big button: check what was entered, then go on */
+function handleNext() {
+  if (state.currentScreen === 'background') {
+    if (state.aiCustomSelected && isAIMode()) {
+      generateAIBackground();
+      return;
     }
+    if (state.aiCustomSelected) chooseCustomBackground();
+    goToNextPhoto();
+    return;
+  }
 
-    if (inputToFocus) {
-      inputToFocus.focus();
+  if (state.currentScreen === 'email') {
+    const problem = findEmailProblem();
+    if (problem) {
+      showEmailProblem(problem);
+      return;
     }
-  }, 100);
+    // Empty fields are not part of the order
+    state.emailAddresses = state.emailAddresses.filter(email => email.value.trim());
+  }
+
+  if (state.currentScreen === 'name') {
+    state.customerName = state.customerName.trim() || 'Guest';
+  }
+
+  goNext();
+}
+
+/** Take the typed description as the background of this photo */
+function chooseCustomBackground() {
+  const photoIndex = getPhotoIndex();
+  state.selectedBackgrounds[photoIndex] = {
+    id: isAIMode() ? 'ai-custom' : 'custom',
+    name: isAIMode() ? 'AI Custom Background' : 'Custom Background',
+    prompt: state.aiPrompts[photoIndex].trim()
+  };
+}
+
+/** Go on to the next photo, or to the next step if every photo has a background */
+function goToNextPhoto() {
+  const isLast = state.useSameBackground || state.currentPhotoIndex === state.photoQuantity - 1;
+  const missing = findMissingBackground();
+
+  if (isLast && missing === -1) {
+    goNext();
+    return;
+  }
+  state.currentPhotoIndex = isLast ? missing : state.currentPhotoIndex + 1;
+  shownAt = performance.now();
+  render().then(() => document.querySelector('#app h1')?.focus({ preventScroll: true }));
 }
 
 // ============================================
 // KEYBOARD SHORTCUTS
 // ============================================
 function setupKeyboardShortcuts() {
-  document.addEventListener('keydown', (e) => {
-    // Ignore if typing in an input field
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
-      return;
-    }
+  document.addEventListener('keydown', event => {
+    // A dialog and the focused button or field handle their keys themselves
+    if (event.repeat || document.querySelector('dialog[open]')) return;
+    const isOnControl = event.target.closest('button, a, input, textarea');
 
     // ESC: Go back
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      const backBtn = document.getElementById('backBtn');
-      if (backBtn && !backBtn.disabled) {
-        backBtn.click();
-      }
+    if (event.key === 'Escape') {
+      document.getElementById('backBtn')?.click();
     }
 
-    // ENTER: Continue/Next
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const nextBtn = document.getElementById('nextBtn');
-      const confirmBtn = document.getElementById('confirmBtn');
-      const usePhotoBtn = document.getElementById('usePhotoBtn');
-
-      if (nextBtn && !nextBtn.disabled) {
-        nextBtn.click();
-      } else if (confirmBtn && !confirmBtn.disabled) {
-        confirmBtn.click();
-      } else if (usePhotoBtn && !usePhotoBtn.disabled) {
-        usePhotoBtn.click();
-      }
+    // ENTER: Continue
+    if (event.key === 'Enter' && !isOnControl) {
+      document.querySelector('#attractStartBtn, #startBtn, #nextBtn, #captureBtn, #usePhotoBtn, #confirmBtn')?.click();
     }
 
-    // CTRL/CMD + R: Refresh warning (override default)
-    if ((e.ctrlKey || e.metaKey) && e.key === 'r') {
-      e.preventDefault();
-      showStartOverModal();
+    // CTRL/CMD + R: a customer at the kiosk must not reload the page by accident
+    if (!state.isDemo && (event.ctrlKey || event.metaKey) && event.key === 'r') {
+      event.preventDefault();
+      if (document.getElementById('startOverBtn')) showStartOverModal();
     }
   });
 }
@@ -4318,210 +2275,128 @@ function setupKeyboardShortcuts() {
 // ============================================
 // INACTIVITY TIMEOUT
 // ============================================
-let inactivityTimer = null;
-let warningTimer = null;
-let countdownInterval = null;
-let warningModal = null;
+let inactivityTimer = null;          // Until the question "Are you still there?"
+let countdownInterval = null;        // Counts down in that question, or on the receipt
+
+/** Seconds. The next customer waits behind a kiosk, but nobody waits for the reader of a demo. */
+function getTimeouts() {
+  return state.isDemo ? { idle: 90, answer: 20, receipt: 90 } : { idle: 30, answer: 10, receipt: 60 };
+}
 
 function resetInactivityTimer() {
-  // Clear existing timers
-  if (inactivityTimer) clearTimeout(inactivityTimer);
-  if (warningTimer) clearTimeout(warningTimer);
-  if (countdownInterval) clearInterval(countdownInterval);
+  clearTimeout(inactivityTimer);
+  clearInterval(countdownInterval);
 
-  // Close warning modal if open
-  if (warningModal) {
-    warningModal.remove();
-    warningModal = null;
+  const { idle, receipt } = getTimeouts();
+  switch (state.currentScreen) {
+    case 'attract':
+    case 'processing':
+      break;
+    case 'welcome':
+      inactivityTimer = setTimeout(() => navigateTo('attract'), idle * 1000);
+      break;
+    case 'receipt':
+      startCountdown(receipt);
+      break;
+    default:
+      inactivityTimer = setTimeout(showInactivityWarning, idle * 1000);
   }
+}
 
-  // Don't set timer on attract or welcome screens
-  if (state.currentScreen === 'attract' || state.currentScreen === 'welcome') {
-    return;
-  }
-
-  // Start 30-second inactivity timer
-  inactivityTimer = setTimeout(() => {
-    showInactivityWarning();
-  }, 30000); // 30 seconds
+/** Count down in #countdown, then clear the order and go back to the start */
+function startCountdown(seconds) {
+  const show = () => {
+    const display = document.getElementById('countdown');
+    if (display) display.textContent = seconds;
+  };
+  show();
+  countdownInterval = setInterval(() => {
+    seconds--;
+    show();
+    if (seconds <= 0) {
+      clearInterval(countdownInterval);
+      document.querySelectorAll('dialog').forEach(dialog => dialog.remove());
+      navigateTo('attract');
+    }
+  }, 1000);
 }
 
 function showInactivityWarning() {
-  // Don't show on attract or welcome
-  if (state.currentScreen === 'attract' || state.currentScreen === 'welcome') {
-    return;
-  }
+  document.querySelectorAll('dialog').forEach(dialog => dialog.close());
 
-  let countdown = 10;
+  openDialog('inactivityWarning', 'dialog--warning', `
+    <p class="dialog__icon">${icon('clock')}</p>
+    <h2 class="dialog__title" id="inactivityWarningTitle">Are you still there?</h2>
+    <p>Your order will be cleared in</p>
+    <p class="dialog__countdown" id="countdown"></p>
+    <button class="btn btn--gradient-success btn--next" id="continueSessionBtn">Tap to continue</button>
+  `, resetInactivityTimer);
 
-  // Create warning modal
-  warningModal = document.createElement('div');
-  warningModal.id = 'inactivityWarning';
-  warningModal.style.cssText = `
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.85);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 10000;
-    animation: fadeIn 0.3s ease-out;
-  `;
-
-  warningModal.innerHTML = `
-    <div style="
-      background: white;
-      padding: 60px;
-      border-radius: 24px;
-      text-align: center;
-      max-width: 600px;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
-      animation: scaleIn 0.3s ease-out;
-    ">
-      <div style="font-size: 80px; margin-bottom: 20px;">⏰</div>
-      <h2 style="font-size: 36px; font-weight: 900; margin-bottom: 16px; color: #d00;">
-        Are you still there?
-      </h2>
-      <p style="font-size: 22px; color: #666; margin-bottom: 32px;">
-        Your session will end in:
-      </p>
-      <div id="countdownDisplay" style="
-        font-size: 120px;
-        font-weight: 900;
-        color: #d00;
-        margin-bottom: 40px;
-        line-height: 1;
-        text-shadow: 0 4px 20px rgba(221, 0, 0, 0.3);
-      ">${countdown}</div>
-      <button id="continueSessionBtn" style="
-        background: linear-gradient(135deg, var(--color-success) 0%, var(--color-success-dark) 100%);
-        color: white;
-        border: none;
-        padding: 20px 60px;
-        font-size: 28px;
-        font-weight: 900;
-        border-radius: 16px;
-        cursor: pointer;
-        box-shadow: 0 8px 24px rgba(16, 185, 129, 0.4);
-        transition: all 0.2s;
-      " onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
-        👆 TAP TO CONTINUE
-      </button>
-    </div>
-  `;
-
-  document.body.appendChild(warningModal);
-
-  // Update countdown every second
-  countdownInterval = setInterval(() => {
-    countdown--;
-    const display = document.getElementById('countdownDisplay');
-    if (display) {
-      display.textContent = countdown;
-
-      // Pulse animation on countdown
-      display.style.animation = 'none';
-      setTimeout(() => {
-        display.style.animation = 'pulse 0.5s ease-out';
-      }, 10);
-    }
-
-    if (countdown <= 0) {
-      clearInterval(countdownInterval);
-      // Reset to attract screen
-      if (warningModal) {
-        warningModal.remove();
-        warningModal = null;
-      }
-      // Reset ALL state - no persistence between customers
-      Object.assign(state, {
-        currentScreen: 'attract',
-        currentStep: 1,
-        photoQuantity: 1,
-        useSameBackground: false,
-        currentPhotoIndex: 0,
-        selectedBackground: null,
-        selectedBackgrounds: [],
-        backgroundName: '',
-        backgroundCategory: 'Nature',
-        backgroundId: null,
-        partySize: 1,
-        deliveryMethod: null,
-        printQuantity: 0,
-        emailAddresses: [],
-        emailQuantity: 0,
-        customerName: '',
-        paymentMethod: null,
-        visitedSteps: [],
-        screenHistory: [],
-        customerPhoto: null,
-        capturedPhotos: [],
-        photoCaptured: false,
-        totalPrice: 0,
-        reviewedOnce: false,
-        screenHistory: []
-      });
-      clearSavedState();
-      navigateTo('attract', true);
-    }
-  }, 1000);
-
-  // Continue button
-  const continueBtn = document.getElementById('continueSessionBtn');
-  if (continueBtn) {
-    continueBtn.addEventListener('click', () => {
-      if (warningModal) {
-        warningModal.remove();
-        warningModal = null;
-      }
-      if (countdownInterval) clearInterval(countdownInterval);
-      resetInactivityTimer();
-    });
-  }
+  // A tap anywhere is an answer
+  onClick('#inactivityWarning', () => closeDialog('inactivityWarning'));
+  startCountdown(getTimeouts().answer);
 }
 
 function setupInactivityTracking() {
-  // Track all user interactions
-  const events = ['mousedown', 'mousemove', 'keydown', 'touchstart', 'scroll'];
-
-  events.forEach(event => {
-    document.addEventListener(event, () => {
-      resetInactivityTimer();
-    }, { passive: true });
+  // Any sign of a customer starts the time again. Once the question is open, only its own button counts,
+  // or the same tap would also press what lies behind it.
+  ['pointerdown', 'pointermove', 'keydown', 'scroll'].forEach(name => {
+    document.addEventListener(name, () => {
+      if (!document.getElementById('inactivityWarning')) resetInactivityTimer();
+    }, { passive: true, capture: true });
   });
-
-  // Start initial timer
-  resetInactivityTimer();
 }
 
 // ============================================
 // INITIALIZATION
 // ============================================
 async function init() {
-  console.log('[INIT] Initializing Greenscreen Kiosk...');
-
-  // Load config
+  state.isDemo = !(await isServerAvailable());
   state.config = await loadConfig();
-  console.log('[CONFIG] Loaded successfully:', state.config);
 
-  // Setup keyboard shortcuts
+  // The second half of a double tap on "Continue" must not press a button of the next screen
+  document.getElementById('app').addEventListener('click', event => {
+    if (performance.now() - shownAt < 300) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  }, true);
+
+  forgetOldData();
+  setupViewport();
   setupKeyboardShortcuts();
-
-  // Setup inactivity tracking
   setupInactivityTracking();
+  if (!state.isDemo) setupConfigPolling();
 
-  // Setup config polling (check for updates every 30 seconds)
-  setupConfigPolling();
-
-  // DISABLED: No saved state for kiosk mode - always start fresh
-  // Clear any existing saved state
-  clearSavedState();
-
-  // Initial render - always start at attract screen
+  // Always start at attract screen, nothing is kept from an earlier visit
   render();
+}
+
+/**
+ * Keep the screen as high as the part of it that can be seen. The keyboard of a phone lies on top of the page
+ * without shrinking it, and "Continue" has to stay above it.
+ */
+function setupViewport() {
+  const view = window.visualViewport;
+  const root = document.documentElement;
+
+  const update = () => {
+    const height = view ? view.height * view.scale : window.innerHeight;
+    const isTyping = height < root.clientHeight * 0.8;
+    root.style.setProperty('--app-height', `${Math.round(height)}px`);
+    root.classList.toggle('is-typing', isTyping);
+    if (isTyping) {
+      window.scrollTo(0, 0);
+      document.activeElement?.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  (view || window).addEventListener('resize', update);
+  update();
+
+  // Turned tablet or resized window: draw or remove the on-screen keyboard
+  kioskKeyboard.addEventListener('change', () => {
+    if (document.querySelector('.input')) render();
+  });
 }
 
 /**
@@ -4529,29 +2404,16 @@ async function init() {
  * Allows operator to update settings without restarting kiosk
  */
 function setupConfigPolling() {
-  // Skip polling in demo mode to avoid repeated failed requests
-  if (typeof _serverAvailable !== 'undefined' && _serverAvailable === false) {
-    console.log('[DEMO] Config polling disabled in demo mode');
-    return;
-  }
   setInterval(async () => {
-    try {
-      const newConfig = await loadConfig();
+    const newConfig = await loadConfig();
 
-      // Compare configs (simple JSON stringify comparison)
-      if (JSON.stringify(newConfig) !== JSON.stringify(state.config)) {
-        console.log('[CONFIG] Settings changed, updating...');
-        state.config = newConfig;
-
-        // Show toast notification if not on attract screen
-        if (state.currentScreen !== 'attract') {
-          showConfigUpdateToast();
-        }
-      }
-    } catch (error) {
-      console.error('[CONFIG] Error polling for updates:', error);
+    // Compare configs (simple JSON stringify comparison)
+    if (JSON.stringify(newConfig) !== JSON.stringify(state.config)) {
+      state.config = newConfig;
+      if (state.currentScreen === 'attract') render();
+      else showConfigUpdateToast();
     }
-  }, 30000); // Poll every 30 seconds
+  }, 30000);
 }
 
 /**
@@ -4559,79 +2421,11 @@ function setupConfigPolling() {
  */
 function showConfigUpdateToast() {
   const toast = document.createElement('div');
-  toast.style.cssText = `
-    position: fixed;
-    top: 20px;
-    right: 20px;
-    background: var(--gradient-primary);
-    color: white;
-    padding: 16px 24px;
-    border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    z-index: 10000;
-    font-size: 16px;
-    font-weight: 600;
-    animation: slideInRight 0.3s ease;
-  `;
-  toast.textContent = '⚙️ Settings updated';
-
+  toast.className = 'toast';
+  toast.setAttribute('role', 'status');
+  toast.textContent = 'Settings updated';
   document.body.appendChild(toast);
-
-  setTimeout(() => {
-    toast.style.animation = 'slideOutRight 0.3s ease';
-    setTimeout(() => toast.remove(), 300);
-  }, 3000);
+  setTimeout(() => toast.remove(), 3500);
 }
 
-function showResumePrompt(savedState) {
-  const app = document.getElementById('app');
-  if (!app) return;
-
-  const resumeHTML = `
-    <div class="screen" style="background: var(--gradient-primary);">
-      <main style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px;">
-        <div class="card card--glass" style="max-width: 600px; padding: 40px; text-align: center;">
-          <div style="font-size: 48px; margin-bottom: 20px;">🔄</div>
-          <h1 style="font-size: 32px; font-weight: bold; margin-bottom: 16px; color: white;">Resume Session?</h1>
-          <p style="font-size: 18px; color: rgba(255,255,255,0.9); margin-bottom: 32px;">
-            We found an incomplete session. Would you like to continue where you left off?
-          </p>
-
-          <div style="display: flex; gap: 16px; justify-content: center;">
-            <button id="resumeYes" class="btn btn--gradient-success btn--large" style="flex: 1; max-width: 250px; height: 70px; font-size: 18px; font-weight: bold;">
-              ✓ RESUME SESSION
-            </button>
-            <button id="resumeNo" class="btn btn--outline" style="flex: 1; max-width: 250px; height: 70px; font-size: 18px; font-weight: bold; background: rgba(255,255,255,0.2); color: white; border-color: rgba(255,255,255,0.4);">
-              ✕ START NEW
-            </button>
-          </div>
-        </div>
-      </main>
-    </div>
-  `;
-
-  app.innerHTML = resumeHTML;
-
-  // Attach event listeners
-  document.getElementById('resumeYes')?.addEventListener('click', () => {
-    restoreState(savedState);
-    render();
-  });
-
-  document.getElementById('resumeNo')?.addEventListener('click', () => {
-    clearSavedState();
-    render();
-  });
-}
-
-// Start when page loads
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
-}
-
-// Expose for debugging and onclick handlers
-window.state = state;
-window.render = render;
-window.navigateToStep = navigateToStep;
+init();

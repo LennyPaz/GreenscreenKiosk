@@ -20,7 +20,7 @@
 // CONFIGURATION
 // ============================================
 
-const API_BASE_URL = 'http://localhost:5000/api';
+const API_BASE_URL = '../api';
 const REFRESH_INTERVAL = 30000; // 30 seconds
 
 // ============================================
@@ -30,7 +30,6 @@ const REFRESH_INTERVAL = 30000; // 30 seconds
 let state = {
   transactions: [],
   filteredTransactions: [],
-  statistics: {},
   currentFilter: 'all',
   searchTerm: '',
   isLoading: false,
@@ -47,7 +46,14 @@ let state = {
 // INITIALIZATION
 // ============================================
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+  // The online demo has only made-up orders, so it needs no PIN
+  if (!(await isServerAvailable())) {
+    showDemoModeBanner();
+    initializeApp();
+    return;
+  }
+
   // Check authentication
   if (!sessionStorage.getItem('operatorAuthenticated')) {
     window.location.href = 'login.html';
@@ -217,28 +223,22 @@ async function loadDashboardData() {
   updateConnectionStatus('loading');
   
   try {
-    // Fetch statistics and transactions in parallel
-    const [statsResponse, transactionsResponse] = await Promise.all([
-      mockFetch(`${API_BASE_URL}/statistics`),
-      mockFetch(`${API_BASE_URL}/transactions`)
-    ]);
+    const transactionsResponse = await mockFetch(`${API_BASE_URL}/transactions`);
     
-    if (!statsResponse.ok || !transactionsResponse.ok) {
+    if (!transactionsResponse.ok) {
       throw new Error('Failed to fetch data');
     }
     
-    const statsData = await statsResponse.json();
     const transactionsData = await transactionsResponse.json();
     
     // Update state
-    state.statistics = statsData.statistics;
     state.transactions = transactionsData.transactions;
     
     // Update UI
     renderStatistics();
     filterAndRenderTransactions();
     
-    updateConnectionStatus('online');
+    updateConnectionStatus(await isServerAvailable() ? 'online' : 'demo');
   } catch (error) {
     console.error('Error loading dashboard data:', error);
     updateConnectionStatus('offline');
@@ -252,13 +252,18 @@ async function loadDashboardData() {
 // RENDERING FUNCTIONS
 // ============================================
 
+// Counted from the orders in the list, with the same rules as the filters
 function renderStatistics() {
-  const { totalOrders, totalRevenue, pendingOrders, todayOrders } = state.statistics;
+  const paid = state.transactions.filter(t => t.status_paid === 1);
   
-  document.getElementById('totalOrders').textContent = totalOrders || 0;
-  document.getElementById('totalRevenue').textContent = formatCurrency(totalRevenue || 0);
-  document.getElementById('pendingOrders').textContent = pendingOrders || 0;
-  document.getElementById('todayOrders').textContent = todayOrders || 0;
+  document.getElementById('totalOrders').textContent = state.transactions.length;
+  document.getElementById('totalRevenue').textContent = formatCurrency(paid.reduce((sum, t) => sum + t.total_price, 0));
+  document.getElementById('pendingOrders').textContent = state.transactions.filter(t => !isCompleted(t)).length;
+  document.getElementById('todayOrders').textContent = state.transactions.filter(isFromToday).length;
+}
+
+function isFromToday(t) {
+  return new Date(t.created_at.replace(' ', 'T')).toDateString() === new Date().toDateString();
 }
 
 function filterAndRenderTransactions() {
@@ -282,9 +287,9 @@ function filterAndRenderTransactions() {
     filtered = filtered.filter(t => {
       switch (state.currentFilter) {
         case 'pending':
-          return t.status_picked_up === 0;
+          return !isCompleted(t);
         case 'completed':
-          return t.status_picked_up === 1;
+          return isCompleted(t);
         case 'unpaid':
           return t.status_paid === 0;
         default:
@@ -298,11 +303,9 @@ function filterAndRenderTransactions() {
     filtered = filtered.filter(t => {
       switch (state.activeStatFilter) {
         case 'pending':
-          return t.status_picked_up === 0;
+          return !isCompleted(t);
         case 'today':
-          const today = new Date().toDateString();
-          const tDate = new Date(t.created_at).toDateString();
-          return today === tDate;
+          return isFromToday(t);
         case 'revenue':
           return t.status_paid === 1;
         case 'all':
@@ -400,7 +403,7 @@ function createTransactionRow(t) {
       }
     </td>
     <td>${escapeHtml(t.customer_name)}</td>
-    <td>${t.party_size >= 10 ? '10+' : t.party_size}</td>
+    <td>${t.party_size > 10 ? 'More than 10' : t.party_size}</td>
     <td>
       ${t.photo_quantity || 1}
     </td>
@@ -419,7 +422,7 @@ function createTransactionRow(t) {
               .map(([name, count]) => count > 1 ? `${name} ×${count}` : name)
               .join(', ');
             const tooltip = backgrounds.map((bg, i) => `Photo ${i+1}: ${bg.name}`).join('\\n');
-            return `<span title="${tooltip}">${escapeHtml(displayText)}</span>`;
+            return `<span title="${escapeHtml(tooltip)}">${escapeHtml(displayText)}</span>`;
           } catch(e) {
             return escapeHtml(t.background_name);
           }
@@ -617,27 +620,23 @@ async function bulkMarkComplete() {
   if (!confirmed) return;
   
   try {
-    const promises = Array.from(state.selectedOrders).map(customerNumber =>
-      mockFetch(`${API_BASE_URL}/transactions/${customerNumber}/status`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ field: 'status_picked_up', value: true })
-      })
-    );
-    
-    await Promise.all(promises);
-    
-    // Update local state
-    state.selectedOrders.forEach(customerNumber => {
-      const transaction = state.transactions.find(t => t.customer_number === customerNumber);
-      if (transaction) {
-        transaction.status_picked_up = 1;
+    const orders = state.transactions.filter(t => state.selectedOrders.has(t.customer_number));
+    for (const t of orders) {
+      for (const step of getOrderSteps(t).filter(step => !t[step.field])) {
+        const response = await mockFetch(`${API_BASE_URL}/transactions/${t.customer_number}/status`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ field: step.field, value: true })
+        });
+        if (!response.ok) throw new Error('Failed to update status');
+        t[step.field] = 1;
       }
-    });
+    }
     
+    renderStatistics();
     deselectAll();
     filterAndRenderTransactions();
-    showToast(`Successfully marked ${promises.length} order(s) as complete`, 'success');
+    showToast(`Marked ${orders.length} order(s) as complete`, 'success');
   } catch (error) {
     console.error('Error in bulk update:', error);
     showToast('Failed to update some orders', 'error');
@@ -705,7 +704,7 @@ function exportToCSV() {
     return [
       t.customer_number,
       t.customer_name,
-      t.party_size >= 10 ? '10+' : t.party_size,
+      t.party_size > 10 ? 'More than 10' : t.party_size,
       backgroundDisplay,
       formatDeliveryMethod(t.delivery_method),
       formatPaymentMethod(t.payment_method),
@@ -743,7 +742,6 @@ function exportToCSV() {
 
 async function printReceipt(customerNumber) {
   try {
-    console.log('Fetching transaction:', customerNumber);
 
     // Fetch transaction from API to get parsed fields
     const response = await mockFetch(`${API_BASE_URL}/transactions/${customerNumber}`);
@@ -755,7 +753,6 @@ async function printReceipt(customerNumber) {
 
     const data = await response.json();
     const transaction = data.transaction;
-    console.log('Transaction data:', transaction);
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
@@ -764,12 +761,13 @@ async function printReceipt(customerNumber) {
       return;
     }
 
-    console.log('Print window opened');
 
     const now = new Date();
     const date = now.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
     const time = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     const eventName = transaction.event_name || 'Special Event';
+    // The new window has no address of its own, so its pictures need full ones
+    const fullUrl = path => new URL(path, window.location.href).href;
 
     // Use pre-parsed fields from API
     const emailAddresses = transaction.emailAddresses || [];
@@ -777,11 +775,7 @@ async function printReceipt(customerNumber) {
     const aiPrompts = transaction.aiPromptsData || [];
     const emailCount = emailAddresses.length;
 
-    console.log('Email addresses:', emailAddresses);
-    console.log('Selected backgrounds:', selectedBackgrounds);
-    console.log('AI prompts:', aiPrompts);
 
-    console.log('Starting document.write...');
 
   printWindow.document.write(`
     <!DOCTYPE html>
@@ -987,14 +981,14 @@ async function printReceipt(customerNumber) {
             <div class="header">
               <div style="font-size: 22px; font-weight: bold;">CUSTOMER RECEIPT</div>
               <div class="customer-number">#${transaction.customer_number}</div>
-              <div class="keep-receipt">⚠️ KEEP THIS RECEIPT ⚠️</div>
+              <div class="keep-receipt">Keep this receipt</div>
             </div>
 
             <div class="content">
-              <div class="event-name">${eventName}</div>
+              <div class="event-name">${escapeHtml(eventName)}</div>
               <div class="info-grid">
                 <div><strong>Name:</strong> ${escapeHtml(transaction.customer_name)}</div>
-                <div><strong>Party:</strong> ${transaction.party_size >= 10 ? '10+' : transaction.party_size}</div>
+                <div><strong>Party:</strong> ${transaction.party_size > 10 ? 'More than 10' : transaction.party_size}</div>
                 <div><strong>Date:</strong> ${date}</div>
                 <div><strong>Time:</strong> ${time}</div>
               </div>
@@ -1059,7 +1053,7 @@ async function printReceipt(customerNumber) {
               <div class="qr-box">
                 <div style="font-weight: bold; font-size: 11px; margin-bottom: 8px;">SCAN TO CHECK ORDER STATUS</div>
                 <div class="qr-code">
-                  <img src="/public/qrcode_lennypaz.github.io.png" alt="QR Code" style="width: 100%; height: 100%; display: block;">
+                  <img src="${fullUrl('../public/qrcode_lennypaz.github.io.png')}" alt="QR Code" style="width: 100%; height: 100%; display: block;">
                 </div>
                 <div style="font-size: 9px; margin-top: 6px; color: #666;">ID: ${transaction.customer_number}</div>
               </div>
@@ -1078,13 +1072,11 @@ async function printReceipt(customerNumber) {
               ${emailCount > 0 ? `
                 <div class="section" style="font-size: 10px;">
                   <div style="font-weight: bold;">EMAIL DELIVERY:</div>
-                  <div>If not received in 2 days:</div>
-                  <div style="font-weight: bold;">support@greenscreenphotos.com</div>
+                  <div>No email after 2 days? Ask the staff.</div>
                 </div>
               ` : ''}
 
               <div class="section" style="font-size: 10px;">
-                <div style="font-weight: bold;">QUESTIONS? Call: 1-800-PHOTO-HELP</div>
                 <div style="border: 1px solid #000; padding: 6px; margin-top: 4px; min-height: 25px; background: #f9f9f9;">
                   <div style="color: #999; font-size: 8px;">Notes:</div>
                   ${(() => {
@@ -1115,7 +1107,7 @@ async function printReceipt(customerNumber) {
                       if (manualPrompts.length > 0) {
                         html += '<div style="font-size: 8px; margin-top: 4px; padding: 4px; background: #fffacd; border: 1px solid #000;">' +
                           '<strong>MANUAL CUSTOM:</strong><br>' +
-                          manualPrompts.map(p => 'Photo ' + p.photoNum + ': ' + p.prompt).join('<br>') +
+                          manualPrompts.map(p => 'Photo ' + p.photoNum + ': ' + escapeHtml(p.prompt)).join('<br>') +
                         '</div>';
                       }
 
@@ -1123,7 +1115,7 @@ async function printReceipt(customerNumber) {
                       if (aiPromptsFiltered.length > 0) {
                         html += '<div style="font-size: 8px; margin-top: 4px; padding: 4px; background: #e6f3ff; border: 1px solid #000;">' +
                           '<strong>AI CUSTOM:</strong><br>' +
-                          aiPromptsFiltered.map(p => 'Photo ' + p.photoNum + ': ' + p.prompt).join('<br>') +
+                          aiPromptsFiltered.map(p => 'Photo ' + p.photoNum + ': ' + escapeHtml(p.prompt)).join('<br>') +
                         '</div>';
                       }
 
@@ -1146,7 +1138,7 @@ async function printReceipt(customerNumber) {
             ${transaction.customer_photo_path ? `
               <div class="customer-photo">
                 <div style="font-weight: bold; font-size: 11px; margin-bottom: 6px;">CUSTOMER ID:</div>
-                <img src="${transaction.customer_photo_path}" alt="Customer ID">
+                <img src="${fullUrl(transaction.customer_photo_path)}" alt="Customer ID">
               </div>
             ` : ''}
 
@@ -1200,7 +1192,7 @@ async function printReceipt(customerNumber) {
                   return '';
                 })()}
               </div>
-              <div class="mono">Party: ${transaction.party_size >= 10 ? '10+' : transaction.party_size} | $${transaction.total_price.toFixed(2)} | ${transaction.print_quantity}P ${emailAddresses.length}E</div>
+              <div class="mono">Party: ${transaction.party_size > 10 ? 'More than 10' : transaction.party_size} | $${transaction.total_price.toFixed(2)} | ${transaction.print_quantity}P ${emailAddresses.length}E</div>
               <div class="mono">${date} ${time}</div>
             </div>
 
@@ -1273,16 +1265,6 @@ async function printReceipt(customerNumber) {
               })()}
             </div>
 
-            <div class="qr-box">
-              <div style="font-weight: bold; font-size: 11px; margin-bottom: 8px;">OPERATOR: SCAN TO VIEW/UPDATE</div>
-              <div class="qr-code operator-qr-code">
-                <svg viewBox="0 0 29 29" style="width: 100%; height: 100%;">
-                  <rect width="29" height="29" fill="white"/>
-                  <path d="M0,0h7v7h-7zM8,0h1v1h1v1h-1v1h-1v-1h-1v1h-1v-2h2zM10,0h3v1h-1v1h-1v1h-1zM16,0h1v3h1v-1h1v-1h3v1h-1v1h-1v1h1v1h1v-1h1v2h-1v1h1v1h1v-1h1v-2h1v-3h1v7h-1v-1h-2v2h-1v-1h-1v-1h-1v1h-1v1h1v2h-1v1h-1v-2h-1v-1h-1v1h-1v-1h-1v1h-1v1h1v1h-1v1h-2v-1h-1v1h-1v-1h-1v-1h1v-1h-1v-1h2v-1h1v-1h1v-1h-2v-1h1v-1h-1v-1h1v-1h2v-2h2v-1h1v-1h-3v-1h-1v-1h1v-1h-1v-1h1v-1h2v1h1v-2h-2v-1h-1v-1h-1v-1h-1v-2h2v1h1v-1h2v-1h-2v-2h1v-1h-1v-1h-1v2h-1v1h-1v-1h-1v1h-1v-1h-2v-1h1v-1h-1v-1h1v-1h1zM14,1h1v1h-1zM22,0h7v7h-7zM1,1v5h5v-5zM9,2h1v1h-1zM11,2v1h-1v1h1v-1h1v-1zM15,2h1v1h-1zM23,1v5h5v-5zM2,2h3v3h-3zM18,2h1v2h-1zM24,2h3v3h-3zM10,4h1v2h-1v1h-1v-1h1zM16,4v1h-1v1h1v1h-2v-1h-1v1h-1v-1h-1v-1h3v-1zM19,5h1v1h-1zM8,6h1v1h-1zM20,6h1v2h-1zM5,7h2v1h1v1h-1v1h-1v-1h-2v1h-1v-1h-1v-1h2v-1h1zM13,7h2v2h-1v-1h-1zM9,8h1v1h-1zM0,9h1v1h1v1h1v1h-2v1h1v1h-1v2h1v-1h1v1h-1v1h-2v-3h1v-2h-1zM14,9h1v1h2v1h-2v1h-1v1h1v1h-1v1h-2v-1h-1v1h-1v-1h-1v-1h1v-1h-1v-1h3v1h1v-1h1zM18,9h1v1h1v-1h1v1h-1v2h1v-1h2v2h-1v-1h-1v3h-1v-2h-1v-1h-1v-1h1v-1h-1zM4,10h2v1h-2zM22,10v1h1v1h-1v1h-1v1h1v-1h1v3h-1v1h-1v-3h-1v-1h1v-2h-2v-1zM6,11h1v1h-1zM25,11h1v1h-1zM26,12h1v2h-1zM8,13h1v1h1v1h-2zM24,13h1v2h-1v1h-1v-1h1v-1h-1zM17,14h2v1h-2zM27,14h2v1h-2zM11,15h1v1h-1zM16,15h1v1h-1zM4,16h1v2h1v-1h1v-1h2v1h-1v1h-1v1h1v1h-1v1h-2v-1h-1v-1h1v-1h-1zM20,16h1v1h-1zM26,16h1v1h-1zM9,17h1v1h-1zM15,17h1v1h1v-1h1v1h-1v1h-1v1h-1v-1h1zM28,17h1v2h-1zM19,18h1v1h1v-1h3v1h-1v1h-1v-1h-2v1h-1v1h1v1h-2v-1h1v-1h-1v-1h1zM25,18h1v1h1v2h-1v-1h-1zM10,19h2v1h-1v1h-1zM27,19h1v2h-1zM13,20h2v1h-1v1h-1zM23,20h1v1h-1zM9,21h1v1h-1zM0,22h7v7h-7zM16,22h1v1h-1zM18,22h1v2h-1zM20,22h2v1h-2zM24,22h1v1h-1zM1,23v5h5v-5zM11,23h1v1h-1zM26,23h1v1h-1zM2,24h3v3h-3zM10,24h1v2h-1zM13,24h2v1h1v1h-1v1h-1v1h-1v-1h-1v-1h1zM21,24h1v1h-1zM23,24h2v1h1v1h-3v1h2v1h-3v1h4v-2h1v-1h-1v-1h1v-1h-1v-1h-3zM8,25h1v1h-1zM17,25v1h1v1h-2v-1h1zM20,25h1v3h-1zM28,25h1v4h-1zM9,26v1h-1v1h2v-2zM11,27h1v1h-1zM16,27h1v1h-1zM22,27h1v1h-1zM25,28h2v1h-2z" fill="black"/>
-                </svg>
-              </div>
-              <div style="font-size: 10px; margin-top: 6px; color: #666;">localhost:5000/operator<br>Order #${transaction.customer_number}</div>
-            </div>
           </div>
           </div>
         </div>
@@ -1295,9 +1277,7 @@ async function printReceipt(customerNumber) {
       </body>
     </html>
   `);
-    console.log('Document.write completed');
     printWindow.document.close();
-    console.log('Print receipt completed successfully');
   } catch (error) {
     console.error('Error printing receipt:', error);
     console.error('Error stack:', error.stack);
@@ -1402,7 +1382,7 @@ function openReceiptImages(customerNumber) {
       if (response.ok) {
         showToast(`Opening images folder. Search for: *${dateAndLast4}*`, 'success');
       } else {
-        showToast('Failed to open images folder', 'error');
+        showToast('Only the computer of the kiosk can open the images folder', 'info');
       }
     }).catch(error => {
       console.error('Error opening folder:', error);
@@ -1419,7 +1399,7 @@ function renderTransactionModal(t) {
   const modalBody = document.getElementById('modalBody');
   
   const emailAddresses = t.emailAddresses || (t.email_addresses ? JSON.parse(t.email_addresses) : []);
-  const emailList = emailAddresses.map(e => e.value || e).join(', ') || 'None';
+  const emailList = escapeHtml(emailAddresses.map(e => e.value || e).join(', ')) || 'None';
   
   modalBody.innerHTML = `
     <div style="display: grid; gap: 24px;">
@@ -1439,7 +1419,7 @@ function renderTransactionModal(t) {
           </div>
           <div style="display: flex; justify-content: space-between;">
             <span style="color: var(--text-secondary);">Party Size:</span>
-            <span>${t.party_size >= 10 ? '10+' : t.party_size} ${t.party_size === 1 ? 'person' : 'people'}</span>
+            <span>${t.party_size > 10 ? 'More than 10' : t.party_size} ${t.party_size === 1 ? 'person' : 'people'}</span>
           </div>
           ${t.customer_photo_path ? `
             <div style="margin-top: 8px;">
@@ -1584,7 +1564,7 @@ function renderTransactionModal(t) {
           rows="4" 
           style="width: 100%; padding: 12px; font-family: var(--font-family); font-size: 14px; border: 1px solid var(--color-gray-300); border-radius: 8px; resize: vertical;"
           placeholder="Add notes about this order..."
-        >${t.operator_notes || ''}</textarea>
+        >${escapeHtml(t.operator_notes || '')}</textarea>
         <button class="btn btn-primary mt-4" onclick="saveOperatorNotes('${t.customer_number}')">
           Save Notes
         </button>
@@ -1640,6 +1620,7 @@ async function updateTransactionStatus(customerNumber, field, value) {
     const transaction = state.transactions.find(t => t.customer_number === customerNumber);
     if (transaction) {
       transaction[field] = value ? 1 : 0;
+      renderStatistics();
       filterAndRenderTransactions();
     }
     
@@ -1734,30 +1715,38 @@ function openAnalyticsModal() {
 }
 
 function renderAnalytics() {
+  if (typeof Chart === 'undefined') {
+    showToast('The charts need an internet connection', 'warning');
+    return;
+  }
   createRevenueChart();
   createBackgroundsChart();
   createOrdersTimeChart();
   createDeliveryChart();
 }
 
+// A canvas holds one chart: remove the old one before drawing again
+function drawChart(canvas, config) {
+  Chart.getChart(canvas)?.destroy();
+  return new Chart(canvas, config);
+}
+
 function createRevenueChart() {
   const canvas = document.getElementById('revenueChart');
   if (!canvas) return;
   
-  const ctx = canvas.getContext('2d');
-  
   // Group by date and sum revenue
   const revenueByDate = {};
-  state.transactions.forEach(t => {
+  state.transactions.filter(t => t.status_paid === 1).forEach(t => {
     // Handle both formats: "YYYY-MM-DD HH:MM:SS" (space) and "YYYY-MM-DDTHH:MM:SS" (T)
-    const date = t.created_at.split(' ')[0] || t.created_at.split('T')[0];
+    const date = t.created_at.slice(0, 10);
     revenueByDate[date] = (revenueByDate[date] || 0) + parseFloat(t.total_price);
   });
   
   const sortedDates = Object.keys(revenueByDate).sort();
   const revenues = sortedDates.map(date => revenueByDate[date]);
 
-  new Chart(ctx, {
+  drawChart(canvas, {
     type: 'line',
     data: {
       // FIX: Parse date correctly to avoid timezone issues
@@ -1802,8 +1791,6 @@ function createBackgroundsChart() {
   const canvas = document.getElementById('backgroundsChart');
   if (!canvas) return;
   
-  const ctx = canvas.getContext('2d');
-  
   // Count backgrounds
   const backgroundCounts = {};
   state.transactions.forEach(t => {
@@ -1819,7 +1806,7 @@ function createBackgroundsChart() {
   const labels = sortedBackgrounds.map(([bg]) => bg);
   const data = sortedBackgrounds.map(([, count]) => count);
   
-  new Chart(ctx, {
+  drawChart(canvas, {
     type: 'bar',
     data: {
       labels: labels,
@@ -1855,8 +1842,6 @@ async function createOrdersTimeChart() {
   const canvas = document.getElementById('ordersTimeChart');
   if (!canvas) return;
   
-  const ctx = canvas.getContext('2d');
-  
   // Get selected date or default to today
   const dateSelector = document.getElementById('ordersDateSelector');
   const selectedDate = dateSelector ? dateSelector.value : new Date().toISOString().split('T')[0];
@@ -1875,17 +1860,12 @@ async function createOrdersTimeChart() {
       return `${hour}${ampm}`;
     });
     
-    // Destroy existing chart if it exists
-    if (window.ordersTimeChartInstance) {
-      window.ordersTimeChartInstance.destroy();
-    }
-    
     // Parse date correctly to avoid timezone issues
     // When date is "2025-10-22", we want to display "Oct 22", not "Oct 21"
     const [year, month, day] = selectedDate.split('-').map(Number);
     const localDate = new Date(year, month - 1, day);
 
-    window.ordersTimeChartInstance = new Chart(ctx, {
+    drawChart(canvas, {
       type: 'bar',
       data: {
         labels: labels,
@@ -1933,15 +1913,13 @@ function createDeliveryChart() {
   const canvas = document.getElementById('deliveryChart');
   if (!canvas) return;
   
-  const ctx = canvas.getContext('2d');
-  
   // Count delivery methods
   const deliveryCounts = { print: 0, email: 0, both: 0 };
   state.transactions.forEach(t => {
     deliveryCounts[t.delivery_method]++;
   });
   
-  new Chart(ctx, {
+  drawChart(canvas, {
     type: 'doughnut',
     data: {
       labels: ['Print Only', 'Email Only', 'Both'],
@@ -2186,7 +2164,7 @@ function renderEmailDashboard() {
               ? '<tr><td colspan="6" style="text-align: center; padding: 20px; color: var(--text-muted);">No email orders found</td></tr>'
               : displayedOrders.map(t => {
                 const emails = t.email_addresses ? JSON.parse(t.email_addresses) : [];
-                const emailList = emails.map(e => e.value || e).join(', ');
+                const emailList = escapeHtml(emails.map(e => e.value || e).join(', '));
                 return `
                   <tr>
                     <td><span class="customer-number">#${t.customer_number}</span></td>
@@ -2283,14 +2261,11 @@ function updateConnectionStatus(status) {
 
   dot.className = 'status-dot';
 
-  // If server unavailable, show offline status
-  if (typeof _serverAvailable !== 'undefined' && _serverAvailable === false) {
-    dot.style.background = '#f59e0b';
-    text.textContent = 'Offline';
-    return;
-  }
-
   switch (status) {
+    case 'demo':
+      dot.style.background = '#f59e0b';
+      text.textContent = 'Demo data';
+      break;
     case 'online':
       dot.classList.add('online');
       text.textContent = 'Connected';
@@ -2363,6 +2338,9 @@ function formatPaymentMethod(method) {
     'cash': 'Cash',
     'card': 'Credit Card',
     'credit': 'Credit Card',
+    'debit': 'Debit Card',
+    'zelle': 'Zelle',
+    'check': 'Check',
     'credit card': 'Credit Card',
     'venmo': 'Venmo',
     'free': 'Free/Comp'
@@ -2372,90 +2350,45 @@ function formatPaymentMethod(method) {
   return methods[normalized] || method.charAt(0).toUpperCase() + method.slice(1).toLowerCase();
 }
 
-function getTransactionStatus(transaction) {
-  // Order is complete
-  if (transaction.status_picked_up) {
-    return { label: 'Completed', class: 'completed' };
-  }
+/**
+ * What this order needs, one after the other. The first step that isn't done is its status,
+ * and the button next to the status marks this same step as done.
+ */
+function getOrderSteps(transaction) {
+  const needsEmail = transaction.delivery_method !== 'print';
+  const needsPrint = transaction.delivery_method !== 'email';
 
-  // Check specific pending items in order of importance
-  if (!transaction.status_paid) {
-    return { label: 'Payment Pending', class: 'pending' };
-  }
-
-  if (!transaction.status_photo_taken) {
-    return { label: 'Photo Pending', class: 'pending' };
-  }
-
-  // Check delivery-specific requirements
-  const needsEmail = transaction.delivery_method === 'email' || transaction.delivery_method === 'both';
-  const needsPrint = transaction.delivery_method === 'print' || transaction.delivery_method === 'both';
-
-  if (needsEmail && !transaction.status_emails_sent) {
-    return { label: 'Email Pending', class: 'partial' };
-  }
-
-  if (needsPrint && !transaction.status_prints_ready) {
-    return { label: 'Prints Pending', class: 'partial' };
-  }
-
-  // Everything is ready, just waiting for pickup
-  if (needsPrint && transaction.status_prints_ready) {
-    return { label: 'Pickup Pending', class: 'partial' };
-  }
-
-  // Fallback for edge cases
-  return { label: 'In Progress', class: 'partial' };
+  return [
+    transaction.total_price > 0 && { field: 'status_paid', label: 'Payment pending', action: 'Mark paid', class: 'pending' },
+    { field: 'status_photo_taken', label: 'Photo pending', action: 'Mark photo taken', class: 'pending' },
+    needsEmail && { field: 'status_emails_sent', label: 'Email pending', action: 'Mark emails sent', class: 'partial' },
+    needsPrint && { field: 'status_prints_ready', label: 'Prints pending', action: 'Mark prints ready', class: 'partial' },
+    needsPrint && { field: 'status_picked_up', label: 'Pickup pending', action: 'Mark picked up', class: 'partial' }
+  ].filter(Boolean);
 }
 
-function getQuickActionButton(transaction, status) {
-  // Don't show quick action for completed orders
-  if (transaction.status_picked_up) {
-    return '';
-  }
+function getOpenStep(transaction) {
+  return getOrderSteps(transaction).find(step => !transaction[step.field]);
+}
 
-  const needsEmail = transaction.delivery_method === 'email' || transaction.delivery_method === 'both';
-  const needsPrint = transaction.delivery_method === 'print' || transaction.delivery_method === 'both';
+function isCompleted(transaction) {
+  return !getOpenStep(transaction);
+}
 
-  // Check what action is needed based on status
-  if (!transaction.status_paid) {
-    return `<button class="btn btn-xs btn-success" onclick="quickMarkStatus('${transaction.customer_number}', 'status_paid')" title="Mark as paid">
-      ✓ Paid
-    </button>`;
-  }
+function getTransactionStatus(transaction) {
+  return getOpenStep(transaction) || { label: 'Completed', class: 'completed' };
+}
 
-  if (!transaction.status_photo_taken) {
-    return `<button class="btn btn-xs btn-success" onclick="quickMarkStatus('${transaction.customer_number}', 'status_photo_taken')" title="Mark photo as taken">
-      ✓ Photo
-    </button>`;
-  }
+function getQuickActionButton(transaction) {
+  const step = getOpenStep(transaction);
+  if (!step) return '';
 
-  if (needsEmail && !transaction.status_emails_sent) {
-    return `<button class="btn btn-xs btn-success" onclick="quickMarkStatus('${transaction.customer_number}', 'status_emails_sent')" title="Mark emails as sent">
-      ✓ Email
-    </button>`;
-  }
-
-  if (needsPrint && !transaction.status_prints_ready) {
-    return `<button class="btn btn-xs btn-success" onclick="quickMarkStatus('${transaction.customer_number}', 'status_prints_ready')" title="Mark prints as ready">
-      ✓ Prints
-    </button>`;
-  }
-
-  if (needsPrint && transaction.status_prints_ready) {
-    return `<button class="btn btn-xs btn-success" onclick="quickMarkStatus('${transaction.customer_number}', 'status_picked_up')" title="Mark as picked up">
-      ✓ Pickup
-    </button>`;
-  }
-
-  return '';
+  return `<button class="btn btn-xs btn-secondary" onclick="quickMarkStatus('${transaction.customer_number}', '${step.field}')">${step.action}</button>`;
 }
 
 async function quickMarkStatus(customerNumber, statusField) {
   try {
     await updateTransactionStatus(customerNumber, statusField, true);
-    await loadDashboardData(); // Refresh all data
-    showToast(`Status updated successfully`, 'success');
   } catch (error) {
     console.error('Error updating status:', error);
     showToast('Failed to update status', 'error');
@@ -2463,9 +2396,7 @@ async function quickMarkStatus(customerNumber, statusField) {
 }
 
 function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
+  return String(text ?? '').replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 }
 
 // ============================================

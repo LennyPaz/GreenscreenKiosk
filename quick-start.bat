@@ -6,24 +6,19 @@ echo.
 
 REM Check if node_modules exists
 if not exist "node_modules\" (
-    echo [1/4] Installing dependencies...
+    echo [1/3] Installing dependencies...
     call npm install
     echo.
 ) else (
-    echo [1/4] Dependencies already installed
+    echo [1/3] Dependencies already installed
     echo.
 )
 
-echo [2/4] Starting server...
+echo [2/3] Starting server...
 start "Greenscreen Server" cmd /k "npm start"
 timeout /t 5 /nobreak >nul
 
-echo [3/4] Generating test data...
-timeout /t 3 /nobreak >nul
-node server\generate-test-data.js 25
-
-echo.
-echo [4/4] Opening operator dashboard...
+echo [3/3] Opening operator dashboard...
 timeout /t 2 /nobreak >nul
 start http://localhost:5000/operator
 

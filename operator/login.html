@@ -172,7 +172,13 @@
     <p class="footer-text">Greenscreen Kiosk v1.0</p>
   </div>
 
+  <script src="mock-data-operator.js"></script>
   <script>
+    // Without the kiosk server there is only the demo, and that needs no PIN
+    isServerAvailable().then(available => {
+      if (!available) window.location.replace('index.html');
+    });
+
     const CORRECT_PIN = '1234';
     const form = document.getElementById('loginForm');
     const passwordInput = document.getElementById('passwordInput');

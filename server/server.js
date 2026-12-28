@@ -153,6 +153,7 @@ app.use(express.json({ limit: '50mb' })); // Large limit for base64 images
 app.use(express.urlencoded({ extended: true }));
 
 // Static file serving
+app.use('/data', (req, res) => res.status(404).end()); // Not the database, the pictures in it are under /images
 app.use(express.static(path.join(__dirname, '../'))); // Serve root directory
 app.use('/operator', express.static(path.join(__dirname, '../operator'))); // Operator dashboard
 app.use('/images', express.static(path.join(__dirname, '../data/images'))); // Serve images
@@ -274,7 +275,7 @@ app.post('/api/transactions', async (req, res) => {
           const photoNum = i + 1;
           const newFilename = `${data.customerNumber}-photo${photoNum}-ai-bg.png`;
           const aiBackgroundsDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
-          const oldPath = path.join(aiBackgroundsDir, aiImage.tempFilename);
+          const oldPath = path.join(aiBackgroundsDir, path.basename(String(aiImage.tempFilename)));
           const newPath = path.join(aiBackgroundsDir, newFilename);
 
           try {
@@ -335,188 +336,61 @@ app.post('/api/transactions', async (req, res) => {
   }
 });
 
+// OpenAI takes old image models away after a while, so the name can be changed from outside
+const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.5-flare';
+
 /**
- * POST /api/generate-ai-background - Generate AI background using OpenAI DALL-E
+ * POST /api/generate-ai-background - A background from the customer's idea, made by OpenAI's image model
  */
 app.post('/api/generate-ai-background', async (req, res) => {
+  const prompt = String(req.body?.prompt || '').trim().slice(0, 300);
+  if (!prompt) {
+    return res.status(400).json({ success: false, error: 'Please describe a background.' });
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY || db.getSettings()?.openai_api_key;
+  if (!apiKey) {
+    return res.status(503).json({
+      success: false,
+      error: 'No AI is connected to this kiosk yet. Please choose one of the other backgrounds.'
+    });
+  }
+
   try {
-    const { prompt } = req.body;
-    console.log('🎨 Generate AI background request received:', prompt);
-
-    if (!prompt || !prompt.trim()) {
-      console.log('❌ No prompt provided');
-      return res.status(400).json({
-        success: false,
-        error: 'Prompt is required'
-      });
-    }
-
-    // Get OpenAI API key from settings
-    const settings = db.getSettings();
-    console.log('📋 Settings retrieved:', settings ? 'OK' : 'NULL');
-    console.log('📋 Settings object keys:', settings ? Object.keys(settings).join(', ') : 'N/A');
-    console.log('🔑 API Key value:', settings?.openai_api_key);
-    console.log('🔑 API Key present:', settings?.openai_api_key ? 'YES (length: ' + settings.openai_api_key.length + ')' : 'NO');
-
-    const apiKey = settings?.openai_api_key;
-
-    if (!apiKey) {
-      console.log('🎭 No API key configured - using demo mode');
-
-      // Demo mode: simulate AI generation with a short delay
-      await new Promise(resolve => setTimeout(resolve, 3000));
-
-      // Pick a random existing background image to use as the "generated" result
-      const backgroundsDir = path.join(__dirname, '../public/backgrounds');
-      let demoImagePath;
-      let demoBuffer;
-
-      try {
-        const bgFiles = fs.readdirSync(backgroundsDir)
-          .filter(file => /\.(jpg|jpeg|png)$/i.test(file));
-
-        if (bgFiles.length > 0) {
-          const randomFile = bgFiles[Math.floor(Math.random() * bgFiles.length)];
-          demoImagePath = path.join(backgroundsDir, randomFile);
-          demoBuffer = fs.readFileSync(demoImagePath);
-        }
-      } catch (err) {
-        console.error('Demo mode: error reading backgrounds directory:', err);
-      }
-
-      // Fallback: if no backgrounds found, check ai_backgrounds directory
-      if (!demoBuffer) {
-        try {
-          const aiDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
-          const aiFiles = fs.readdirSync(aiDir)
-            .filter(file => /\.(jpg|jpeg|png)$/i.test(file));
-          if (aiFiles.length > 0) {
-            const randomFile = aiFiles[Math.floor(Math.random() * aiFiles.length)];
-            demoImagePath = path.join(aiDir, randomFile);
-            demoBuffer = fs.readFileSync(demoImagePath);
-          }
-        } catch (err) {
-          console.error('Demo mode: error reading ai_backgrounds directory:', err);
-        }
-      }
-
-      if (!demoBuffer) {
-        return res.status(500).json({
-          success: false,
-          error: 'Demo mode: no background images found to use as demo result'
-        });
-      }
-
-      // Save a copy as a temp AI background file
-      const timestamp = Date.now();
-      const randomId = Math.random().toString(36).substring(7);
-      const tempFilename = `temp-ai-${timestamp}-${randomId}.png`;
-      const aiBackgroundsDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
-
-      if (!fs.existsSync(aiBackgroundsDir)) {
-        fs.mkdirSync(aiBackgroundsDir, { recursive: true });
-      }
-
-      const tempFilePath = path.join(aiBackgroundsDir, tempFilename);
-      fs.writeFileSync(tempFilePath, demoBuffer);
-
-      const ext = demoImagePath.split('.').pop().toLowerCase();
-      const mimeType = ext === 'png' ? 'image/png' : 'image/jpeg';
-      const base64 = `data:${mimeType};base64,${demoBuffer.toString('base64')}`;
-      const webPath = `/images/ai_backgrounds/${tempFilename}`;
-
-      console.log('🎭 Demo mode: returning random background as AI result');
-
-      return res.json({
-        success: true,
-        imageBase64: base64,
-        imagePath: webPath,
-        tempFilename: tempFilename,
-        prompt,
-        demoMode: true
-      });
-    }
-
-    console.log('✅ API key found, proceeding with generation...');
-
-    // Initialize OpenAI client
     const openai = new OpenAI({ apiKey });
-
-    // Generate image using DALL-E 3
-    console.log('Generating AI background with prompt:', prompt);
     const response = await openai.images.generate({
-      model: "dall-e-3",
-      prompt: `Create an authentic, realistic environment or location for a greenscreen photo composition where people will be digitally placed into the scene.
+      model: IMAGE_MODEL,
+      prompt: `A background for a green screen photo booth, portrait format.
 
 Scene: ${prompt}
 
-CRITICAL Requirements:
-- ABSOLUTELY NO people, faces, human figures, body parts, or silhouettes anywhere in the scene
-- ABSOLUTELY NO text, words, letters, numbers, signs, or any readable characters visible in the scene
-- Must be a REAL, authentic location or environment - NOT a photography set, studio backdrop, or fake prop scenery
-- Create a place where people can naturally envision themselves being present
-- Suitable for vertical/portrait orientation with people in the foreground
-- Good depth and perspective, as if viewing the scene from where someone would naturally stand
-- Well-lit, vibrant colors, high quality, photorealistic
-- Clear center area where people will be digitally positioned
-- Avoid busy or distracting elements in the lower center (where people will stand)
-- The composition should work with 1-4 people standing in it
-- Professional photography quality, sharp focus throughout
-- Generate real-world scenes and genuine locations, not artificial photography sets
-- Empty, unpopulated scene - no humans whatsoever
-- Clean scene without any text or signage`,
-      n: 1,
-      size: "1024x1024",
-      quality: "standard",
+Photorealistic, with bright and inviting colors, seen from the eye level of somebody standing there.
+People are placed in front of it later. So there is solid ground in the lower third, and the lower middle stays calm and open.
+No people, no text, no signs, no logos.`,
+      size: '1024x1536',
+      quality: 'medium',
+      output_format: 'png'
     });
+    const base64 = response.data[0].b64_json;
 
-    const imageUrl = response.data[0].url;
-    console.log('✓ AI background generated successfully');
-    console.log('📥 Downloading image and saving to disk...');
-
-    // Download the image
-    const imageResponse = await fetch(imageUrl);
-    const arrayBuffer = await imageResponse.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // Generate temporary filename with timestamp
-    const timestamp = Date.now();
-    const randomId = Math.random().toString(36).substring(7);
-    const tempFilename = `temp-ai-${timestamp}-${randomId}.png`;
-    const aiBackgroundsDir = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
-
-    // Ensure directory exists
-    if (!fs.existsSync(aiBackgroundsDir)) {
-      fs.mkdirSync(aiBackgroundsDir, { recursive: true });
-    }
-
-    const tempFilePath = path.join(aiBackgroundsDir, tempFilename);
-
-    // Save image to disk
-    fs.writeFileSync(tempFilePath, buffer);
-    console.log('✓ Image saved to:', tempFilePath);
-
-    // Also convert to base64 for immediate preview
-    const base64 = `data:image/png;base64,${buffer.toString('base64')}`;
-
-    // Return web-accessible path
-    const webPath = `/images/ai_backgrounds/${tempFilename}`;
-
-    console.log('✓ Image ready (size: ' + Math.round(buffer.length / 1024) + 'KB)');
+    // It gets the number of the order when the order comes in
+    const tempFilename = `temp-ai-${Date.now()}-${Math.random().toString(36).slice(2, 9)}.png`;
+    const folder = path.join(__dirname, '..', 'data', 'images', 'ai_backgrounds');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, tempFilename), Buffer.from(base64, 'base64'));
 
     res.json({
       success: true,
-      imageBase64: base64,
-      imagePath: webPath,
-      tempFilename: tempFilename,
+      imageBase64: `data:image/png;base64,${base64}`,
+      imagePath: `/images/ai_backgrounds/${tempFilename}`,
+      tempFilename,
       prompt
     });
   } catch (error) {
-    console.error('Error generating AI background:', error);
-    res.status(500).json({
+    console.error('Error generating AI background:', error.message);
+    res.status(502).json({
       success: false,
-      error: 'Failed to generate AI background',
-      details: error.message
+      error: 'The picture could not be made. Please try again, or choose one of the other backgrounds.'
     });
   }
 });
@@ -728,9 +602,11 @@ app.get('/api/settings', (req, res) => {
       });
     }
 
+    // The OpenAI key stays on the server
+    const { openai_api_key, ...rest } = settings;
     res.json({
       success: true,
-      settings
+      settings: rest
     });
   } catch (error) {
     console.error('Error fetching settings:', error);

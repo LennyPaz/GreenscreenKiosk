@@ -1,57 +1,34 @@
 /**
- * OPERATOR DASHBOARD - Mock Data / Demo Mode
- * Detects if the server is available and provides mock data when offline.
- * When server is up, all fetch calls pass through transparently.
+ * OPERATOR DASHBOARD - Demo mode
+ * The real dashboard is opened from the kiosk server on port 5000 and asks that server for everything.
+ * Everywhere else the made-up orders in this file answer instead, and nothing is sent.
+ * Changes are kept in memory only: after a reload everything is back as it was.
  */
 
 // ============================================
-// SERVER DETECTION (same pattern as kiosk)
+// SERVER DETECTION (same rule as the kiosk)
 // ============================================
 
-let _serverAvailable = null;
 let _serverCheckPromise = null;
 
 function isServerAvailable() {
-  if (_serverCheckPromise) return _serverCheckPromise;
-
-  _serverCheckPromise = new Promise((resolve) => {
-    if (window.location.protocol === 'file:') {
-      console.log('[DEMO] Detected file:// protocol - entering demo mode');
-      _serverAvailable = false;
-      resolve(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2000);
-
-    fetch('http://localhost:5000/api/config', { signal: controller.signal })
-      .then(response => {
-        clearTimeout(timeout);
-        _serverAvailable = response.ok;
-        if (!_serverAvailable) {
-          showDemoModeBanner();
-        }
-        resolve(_serverAvailable);
-      })
-      .catch(() => {
-        clearTimeout(timeout);
-        _serverAvailable = false;
-        console.log('[DEMO] Server unreachable - entering demo mode');
-        showDemoModeBanner();
-        resolve(false);
-      });
-  });
-
+  if (!_serverCheckPromise) {
+    _serverCheckPromise = window.location.port === '5000'
+      ? fetch('../api/config').then(response => response.ok).catch(() => false)
+      : Promise.resolve(false);
+  }
   return _serverCheckPromise;
 }
 
 // ============================================
-// DEMO MODE BANNER (disabled)
+// DEMO MODE BANNER
 // ============================================
 
 function showDemoModeBanner() {
-  // Banner removed — not needed for demos
+  const banner = document.createElement('p');
+  banner.style.cssText = 'padding: 10px 24px; background: #fef3c7; color: #78350f; text-align: center;';
+  banner.textContent = 'This is a demo with made-up orders. Your changes are gone when you leave this page.';
+  document.body.prepend(banner);
 }
 
 // ============================================
@@ -66,45 +43,7 @@ function mockResponse(data, status = 200) {
 }
 
 // ============================================
-// MOCK DATA: STATISTICS
-// ============================================
-
-const MOCK_STATISTICS = {
-  totalOrders: 347,
-  totalRevenue: 8942.50,
-  pendingOrders: 23,
-  todayOrders: 12
-};
-
-// ============================================
-// MOCK DATA: TRANSACTIONS
-// ============================================
-
-const MOCK_TRANSACTIONS = [
-  { id: 1, customer_number: 'GS-1001', customer_name: 'Sarah Johnson', party_size: 4, photo_quantity: 2, background_name: 'Forest Trail', delivery_method: 'both', payment_method: 'credit_card', total_price: 25.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 1800000).toISOString(), notes: '' },
-  { id: 2, customer_number: 'GS-1002', customer_name: 'Mike Chen', party_size: 2, photo_quantity: 1, background_name: 'City Skyline', delivery_method: 'print', payment_method: 'cash', total_price: 15.00, status: 'pending', print_status: 'queued', email_status: null, created_at: new Date(Date.now() - 3600000).toISOString(), notes: '' },
-  { id: 3, customer_number: 'GS-1003', customer_name: 'Emily Rodriguez', party_size: 6, photo_quantity: 3, background_name: 'Haunted House', delivery_method: 'email', payment_method: 'venmo', total_price: 12.00, status: 'completed', print_status: null, email_status: 'sent', created_at: new Date(Date.now() - 5400000).toISOString(), notes: '' },
-  { id: 4, customer_number: 'GS-1004', customer_name: 'James Wilson', party_size: 3, photo_quantity: 1, background_name: 'Mountain Lake', delivery_method: 'print', payment_method: 'debit_card', total_price: 10.00, status: 'completed', print_status: 'printed', email_status: null, created_at: new Date(Date.now() - 7200000).toISOString(), notes: '' },
-  { id: 5, customer_number: 'GS-1005', customer_name: 'Lisa Park', party_size: 2, photo_quantity: 2, background_name: 'Neon Alley', delivery_method: 'both', payment_method: 'credit_card', total_price: 26.00, status: 'pending', print_status: 'queued', email_status: 'pending', created_at: new Date(Date.now() - 9000000).toISOString(), notes: 'VIP guest' },
-  { id: 6, customer_number: 'GS-1006', customer_name: 'David Thompson', party_size: 5, photo_quantity: 1, background_name: 'Color Splash', delivery_method: 'print', payment_method: 'cash', total_price: 20.00, status: 'completed', print_status: 'printed', email_status: null, created_at: new Date(Date.now() - 10800000).toISOString(), notes: '' },
-  { id: 7, customer_number: 'GS-1007', customer_name: 'Rachel Kim', party_size: 1, photo_quantity: 1, background_name: 'Ocean Sunset', delivery_method: 'email', payment_method: 'zelle', total_price: 10.00, status: 'completed', print_status: null, email_status: 'sent', created_at: new Date(Date.now() - 12600000).toISOString(), notes: '' },
-  { id: 8, customer_number: 'GS-1008', customer_name: 'Carlos Martinez', party_size: 8, photo_quantity: 4, background_name: 'Rooftop View', delivery_method: 'both', payment_method: 'credit_card', total_price: 56.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 14400000).toISOString(), notes: 'Large group' },
-  { id: 9, customer_number: 'GS-1009', customer_name: 'Amanda Foster', party_size: 2, photo_quantity: 1, background_name: 'Pumpkin Patch', delivery_method: 'print', payment_method: 'cash', total_price: 10.00, status: 'pending', print_status: 'queued', email_status: null, created_at: new Date(Date.now() - 16200000).toISOString(), notes: '' },
-  { id: 10, customer_number: 'GS-1010', customer_name: 'Tyler Brooks', party_size: 3, photo_quantity: 2, background_name: 'Geometric Waves', delivery_method: 'email', payment_method: 'venmo', total_price: 11.00, status: 'completed', print_status: null, email_status: 'sent', created_at: new Date(Date.now() - 18000000).toISOString(), notes: '' },
-  { id: 11, customer_number: 'GS-1011', customer_name: 'Jessica Lee', party_size: 4, photo_quantity: 3, background_name: 'Tropical Paradise', delivery_method: 'both', payment_method: 'debit_card', total_price: 32.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 21600000).toISOString(), notes: '' },
-  { id: 12, customer_number: 'GS-1012', customer_name: 'Robert Davis', party_size: 2, photo_quantity: 1, background_name: 'Street Art Wall', delivery_method: 'print', payment_method: 'credit_card', total_price: 15.00, status: 'completed', print_status: 'printed', email_status: null, created_at: new Date(Date.now() - 25200000).toISOString(), notes: '' },
-  { id: 13, customer_number: 'GS-1013', customer_name: 'Maria Garcia', party_size: 7, photo_quantity: 2, background_name: 'Spooky Forest', delivery_method: 'email', payment_method: 'cash', total_price: 11.00, status: 'pending', print_status: null, email_status: 'pending', created_at: new Date(Date.now() - 28800000).toISOString(), notes: '' },
-  { id: 14, customer_number: 'GS-1014', customer_name: 'Kevin Nguyen', party_size: 1, photo_quantity: 1, background_name: 'Bridge at Night', delivery_method: 'print', payment_method: 'zelle', total_price: 10.00, status: 'completed', print_status: 'printed', email_status: null, created_at: new Date(Date.now() - 32400000).toISOString(), notes: '' },
-  { id: 15, customer_number: 'GS-1015', customer_name: 'Olivia White', party_size: 3, photo_quantity: 1, background_name: 'Snowy Peaks', delivery_method: 'both', payment_method: 'credit_card', total_price: 20.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 36000000).toISOString(), notes: '' },
-  { id: 16, customer_number: 'GS-1016', customer_name: 'Daniel Harris', party_size: 2, photo_quantity: 2, background_name: 'Wildflower Meadow', delivery_method: 'print', payment_method: 'debit_card', total_price: 30.00, status: 'pending', print_status: 'queued', email_status: null, created_at: new Date(Date.now() - 39600000).toISOString(), notes: '' },
-  { id: 17, customer_number: 'GS-1017', customer_name: 'Sophia Turner', party_size: 4, photo_quantity: 1, background_name: 'Neon Gradient', delivery_method: 'email', payment_method: 'venmo', total_price: 10.00, status: 'completed', print_status: null, email_status: 'sent', created_at: new Date(Date.now() - 43200000).toISOString(), notes: '' },
-  { id: 18, customer_number: 'GS-1018', customer_name: 'Chris Anderson', party_size: 5, photo_quantity: 3, background_name: 'Autumn Foliage', delivery_method: 'both', payment_method: 'cash', total_price: 32.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 46800000).toISOString(), notes: '' },
-  { id: 19, customer_number: 'GS-1019', customer_name: 'Ashley Brown', party_size: 2, photo_quantity: 1, background_name: 'Graveyard Night', delivery_method: 'print', payment_method: 'credit_card', total_price: 10.00, status: 'pending', print_status: 'queued', email_status: null, created_at: new Date(Date.now() - 50400000).toISOString(), notes: '' },
-  { id: 20, customer_number: 'GS-1020', customer_name: 'Matt Robinson', party_size: 6, photo_quantity: 2, background_name: 'Downtown Dusk', delivery_method: 'both', payment_method: 'debit_card', total_price: 26.00, status: 'completed', print_status: 'printed', email_status: 'sent', created_at: new Date(Date.now() - 54000000).toISOString(), notes: 'Anniversary photos' }
-];
-
-// ============================================
-// MOCK DATA: SETTINGS
+// MOCK DATA: SETTINGS (same as in the kiosk's demo)
 // ============================================
 
 const MOCK_SETTINGS = {
@@ -113,9 +52,9 @@ const MOCK_SETTINGS = {
   free_mode: 0,
   print_enabled: 1,
   email_enabled: 1,
-  webcam_enabled: 0,
+  webcam_enabled: 1,
   custom_background_enabled: 0,
-  ai_custom_enabled: 0,
+  ai_custom_enabled: 1,
   multi_print_enabled: 1,
   credit_card_enabled: 1,
   debit_card_enabled: 1,
@@ -136,56 +75,142 @@ const MOCK_SETTINGS = {
 };
 
 // ============================================
-// MOCK DATA: THEMES & BACKGROUNDS
+// MOCK DATA: THEMES & BACKGROUNDS (same as in the kiosk's demo)
 // ============================================
 
-const MOCK_THEMES = [
+let mockThemes = [
   { id: 1, name: 'Nature', tab_name: 'Nature', enabled: 1, sort_order: 0 },
   { id: 2, name: 'Urban', tab_name: 'Urban', enabled: 1, sort_order: 1 },
   { id: 3, name: 'Halloween', tab_name: 'Halloween', enabled: 1, sort_order: 2 },
   { id: 4, name: 'Abstract', tab_name: 'Abstract', enabled: 1, sort_order: 3 }
 ];
 
-const MOCK_BACKGROUNDS = [
-  { id: 1, filename: 'nature-2.jpg', display_name: 'Forest Trail', theme_id: 1, enabled: 1, sort_order: 0 },
-  { id: 2, filename: 'nature-3.jpg', display_name: 'Mountain Lake', theme_id: 1, enabled: 1, sort_order: 1 },
-  { id: 3, filename: 'nature-4.jpg', display_name: 'Wildflower Meadow', theme_id: 1, enabled: 1, sort_order: 2 },
-  { id: 4, filename: 'nature-5.jpg', display_name: 'Ocean Sunset', theme_id: 1, enabled: 1, sort_order: 3 },
-  { id: 5, filename: 'nature-6.jpeg', display_name: 'Autumn Foliage', theme_id: 1, enabled: 1, sort_order: 4 },
-  { id: 6, filename: 'nature-7.jpg', display_name: 'Tropical Paradise', theme_id: 1, enabled: 1, sort_order: 5 },
-  { id: 7, filename: 'nature-8.jpg', display_name: 'Snowy Peaks', theme_id: 1, enabled: 1, sort_order: 6 },
-  { id: 8, filename: 'urban-1.jpg', display_name: 'City Skyline', theme_id: 2, enabled: 1, sort_order: 0 },
-  { id: 9, filename: 'urban-2.jpg', display_name: 'Neon Alley', theme_id: 2, enabled: 1, sort_order: 1 },
-  { id: 10, filename: 'urban-3.jpg', display_name: 'Rooftop View', theme_id: 2, enabled: 1, sort_order: 2 },
-  { id: 11, filename: 'urban-4.jpg', display_name: 'Street Art Wall', theme_id: 2, enabled: 1, sort_order: 3 },
-  { id: 12, filename: 'urban-5.jpg', display_name: 'Bridge at Night', theme_id: 2, enabled: 1, sort_order: 4 },
-  { id: 13, filename: 'urban-7.jpg', display_name: 'Downtown Dusk', theme_id: 2, enabled: 1, sort_order: 5 },
-  { id: 14, filename: 'urban-8.jpg', display_name: 'Industrial Loft', theme_id: 2, enabled: 1, sort_order: 6 },
-  { id: 15, filename: 'urban-10.jpg', display_name: 'Subway Station', theme_id: 2, enabled: 1, sort_order: 7 },
-  { id: 16, filename: 'urban-11.jpg', display_name: 'Fire Escape', theme_id: 2, enabled: 1, sort_order: 8 },
-  { id: 17, filename: 'urban-12.jpg', display_name: 'Warehouse District', theme_id: 2, enabled: 1, sort_order: 9 },
-  { id: 18, filename: 'urban-13.jpg', display_name: 'Caf\u00e9 Corner', theme_id: 2, enabled: 1, sort_order: 10 },
-  { id: 19, filename: 'halloween-1.jpg', display_name: 'Haunted House', theme_id: 3, enabled: 1, sort_order: 0 },
-  { id: 20, filename: 'halloween-2.jpg', display_name: 'Pumpkin Patch', theme_id: 3, enabled: 1, sort_order: 1 },
-  { id: 21, filename: 'halloween-3.jpg', display_name: 'Spooky Forest', theme_id: 3, enabled: 1, sort_order: 2 },
-  { id: 22, filename: 'halloween-4.jpg', display_name: 'Graveyard Night', theme_id: 3, enabled: 1, sort_order: 3 },
-  { id: 23, filename: 'halloween-5.jpg', display_name: 'Witch\'s Lair', theme_id: 3, enabled: 1, sort_order: 4 },
-  { id: 24, filename: 'halloween-6.jpg', display_name: 'Foggy Cemetery', theme_id: 3, enabled: 1, sort_order: 5 },
-  { id: 25, filename: 'halloween-7.jpg', display_name: 'Jack-O-Lanterns', theme_id: 3, enabled: 1, sort_order: 6 },
-  { id: 26, filename: 'abstract-1.jpg', display_name: 'Color Splash', theme_id: 4, enabled: 1, sort_order: 0 },
-  { id: 27, filename: 'abstract-2.jpg', display_name: 'Geometric Waves', theme_id: 4, enabled: 1, sort_order: 1 },
-  { id: 28, filename: 'abstract-3.jpg', display_name: 'Neon Gradient', theme_id: 4, enabled: 1, sort_order: 2 }
+let mockBackgrounds = [
+  { id: 1, filename: 'nature-2.jpg', display_name: 'Pine Forest Pathway', theme_id: 1, enabled: 1, sort_order: 0 },
+  { id: 2, filename: 'nature-3.jpg', display_name: 'Underwater Ocean', theme_id: 1, enabled: 1, sort_order: 1 },
+  { id: 3, filename: 'nature-4.jpg', display_name: 'Blue Sky Meadow', theme_id: 1, enabled: 1, sort_order: 2 },
+  { id: 4, filename: 'nature-5.jpg', display_name: 'Mountain Sunset', theme_id: 1, enabled: 1, sort_order: 3 },
+  { id: 5, filename: 'nature-6.jpeg', display_name: 'Tropical Beach Sunrise', theme_id: 1, enabled: 1, sort_order: 4 },
+  { id: 6, filename: 'nature-7.jpg', display_name: 'Woodland Deer', theme_id: 1, enabled: 1, sort_order: 5 },
+  { id: 7, filename: 'nature-8.jpg', display_name: 'Alpine Wildflowers', theme_id: 1, enabled: 1, sort_order: 6 },
+  { id: 8, filename: 'urban-1.jpg', display_name: 'Washington Monument', theme_id: 2, enabled: 1, sort_order: 0 },
+  { id: 9, filename: 'urban-2.jpg', display_name: 'Toronto Flatiron', theme_id: 2, enabled: 1, sort_order: 1 },
+  { id: 10, filename: 'urban-3.jpg', display_name: 'Paris Eiffel Tower', theme_id: 2, enabled: 1, sort_order: 2 },
+  { id: 11, filename: 'urban-4.jpg', display_name: 'Brooklyn Bridge', theme_id: 2, enabled: 1, sort_order: 3 },
+  { id: 12, filename: 'urban-5.jpg', display_name: 'Tokyo Neon District', theme_id: 2, enabled: 1, sort_order: 4 },
+  { id: 13, filename: 'urban-7.jpg', display_name: 'U.S. Capitol Building', theme_id: 2, enabled: 1, sort_order: 5 },
+  { id: 14, filename: 'urban-8.jpg', display_name: 'Manhattan Bridge', theme_id: 2, enabled: 1, sort_order: 6 },
+  { id: 15, filename: 'urban-10.jpg', display_name: 'Hollywood Palm Drive', theme_id: 2, enabled: 1, sort_order: 7 },
+  { id: 16, filename: 'urban-11.jpg', display_name: 'Chicago City Sunset', theme_id: 2, enabled: 1, sort_order: 8 },
+  { id: 17, filename: 'urban-12.jpg', display_name: 'Louvre Museum Night', theme_id: 2, enabled: 1, sort_order: 9 },
+  { id: 18, filename: 'urban-13.jpg', display_name: 'Tokyo Lantern Alley', theme_id: 2, enabled: 1, sort_order: 10 },
+  { id: 19, filename: 'halloween-1.jpg', display_name: 'Pumpkin Patch', theme_id: 3, enabled: 1, sort_order: 0 },
+  { id: 20, filename: 'halloween-2.jpg', display_name: 'Blood Moon', theme_id: 3, enabled: 1, sort_order: 1 },
+  { id: 21, filename: 'halloween-3.jpg', display_name: 'Haunted Village', theme_id: 3, enabled: 1, sort_order: 2 },
+  { id: 22, filename: 'halloween-4.jpg', display_name: 'Dark Forest Path', theme_id: 3, enabled: 1, sort_order: 3 },
+  { id: 23, filename: 'halloween-5.jpg', display_name: 'Skull & Bones', theme_id: 3, enabled: 1, sort_order: 4 },
+  { id: 24, filename: 'halloween-6.jpg', display_name: 'Autumn Lantern', theme_id: 3, enabled: 1, sort_order: 5 },
+  { id: 25, filename: 'halloween-7.jpg', display_name: 'Black Cat', theme_id: 3, enabled: 1, sort_order: 6 },
+  { id: 26, filename: 'abstract-1.jpg', display_name: 'Cosmic Bokeh Lights', theme_id: 4, enabled: 1, sort_order: 0 },
+  { id: 27, filename: 'abstract-2.jpg', display_name: 'Ocean Blue Gradient', theme_id: 4, enabled: 1, sort_order: 1 },
+  { id: 28, filename: 'abstract-3.jpg', display_name: 'Pink Marble Swirl', theme_id: 4, enabled: 1, sort_order: 2 }
 ];
 
 // ============================================
-// MOCK DATA: ANALYTICS
+// MOCK DATA: TRANSACTIONS
 // ============================================
 
-function generateMockHourlyData() {
-  const hours = [];
-  for (let h = 8; h <= 20; h++) {
-    hours.push({ hour: h, count: Math.floor(Math.random() * 8) + 1 });
-  }
+/**
+ * Made-up orders.
+ * backgrounds: number of the chosen background for each photo
+ * prints:      prints of each photo
+ * emails:      how many addresses
+ * done:        0 = nothing yet, 1 = paid, 2 = photo taken, 3 = emails sent, 4 = prints ready, 5 = picked up
+ */
+const SAMPLE_ORDERS = [
+  { name: 'Sarah Johnson', party: 4, backgrounds: [1, 1], prints: 1, emails: 1, payment: 'cash', done: 0, hoursAgo: 0.1, code: 'K7QM' },
+  { name: 'Mike Chen', party: 2, backgrounds: [16], prints: 2, emails: 0, payment: 'debit', done: 1, hoursAgo: 0.3, code: 'W3PD' },
+  { name: 'Emily Rodriguez', party: 6, backgrounds: [21, 25, 20], prints: 0, emails: 3, payment: 'venmo', done: 2, hoursAgo: 0.7, code: 'H8XA' },
+  { name: 'James Wilson', party: 3, backgrounds: [4], prints: 1, emails: 0, payment: 'credit', done: 4, hoursAgo: 1.2, code: 'T5RC' },
+  { name: 'Lisa Park', party: 2, backgrounds: [12, 18], prints: 1, emails: 1, payment: 'credit', done: 3, hoursAgo: 1.8, code: 'J2VN' },
+  { name: 'David Thompson', party: 5, backgrounds: [26], prints: 3, emails: 0, payment: 'cash', done: 5, hoursAgo: 2.5, code: 'B9LG' },
+  { name: 'Rachel Kim', party: 1, backgrounds: [5], prints: 0, emails: 1, payment: 'zelle', done: 3, hoursAgo: 3.1, code: 'E4YS' },
+  { name: 'Carlos Martinez', party: 11, backgrounds: [11, 14, 11, 14], prints: 2, emails: 2, payment: 'credit', done: 5, hoursAgo: 4, code: 'N6FU', notes: 'Large group' },
+  { name: 'Amanda Foster', party: 2, backgrounds: [19], prints: 1, emails: 0, payment: 'cash', done: 5, hoursAgo: 24.4, code: 'P7ZK' },
+  { name: 'Tyler Brooks', party: 3, backgrounds: [27, 27], prints: 0, emails: 2, payment: 'venmo', done: 3, hoursAgo: 25, code: 'C3MW' },
+  { name: 'Jessica Lee', party: 4, backgrounds: [5, 7, 5], prints: 1, emails: 1, payment: 'debit', done: 5, hoursAgo: 25.6, code: 'R8DH' },
+  { name: 'Robert Davis', party: 2, backgrounds: [13], prints: 2, emails: 0, payment: 'credit', done: 4, hoursAgo: 26.9, code: 'X5QT' },
+  { name: 'Maria Garcia', party: 7, backgrounds: [22, 22], prints: 0, emails: 4, payment: 'cash', done: 3, hoursAgo: 28.2, code: 'G2BJ' },
+  { name: 'Kevin Nguyen', party: 1, backgrounds: [14], prints: 1, emails: 0, payment: 'zelle', done: 5, hoursAgo: 48.6, code: 'V9AE' },
+  { name: 'Olivia White', party: 3, backgrounds: [7], prints: 1, emails: 1, payment: 'credit', done: 5, hoursAgo: 49.4, code: 'L4NP' },
+  { name: 'Daniel Harris', party: 2, backgrounds: [3, 6], prints: 2, emails: 0, payment: 'debit', done: 5, hoursAgo: 50.3, code: 'Y7CR' },
+  { name: 'Sophia Turner', party: 4, backgrounds: [28], prints: 0, emails: 1, payment: 'venmo', done: 3, hoursAgo: 51.7, code: 'M3SK' },
+  { name: 'Chris Anderson', party: 5, backgrounds: [24, 19, 24], prints: 1, emails: 2, payment: 'cash', done: 5, hoursAgo: 72.5, code: 'F8UV' },
+  { name: 'Ashley Brown', party: 2, backgrounds: [23], prints: 1, emails: 0, payment: 'credit', done: 5, hoursAgo: 73.8, code: 'A6GX' },
+  { name: 'Matt Robinson', party: 6, backgrounds: [10, 17], prints: 4, emails: 1, payment: 'debit', done: 5, hoursAgo: 75, code: 'D2WQ', notes: 'Anniversary photos' }
+];
+
+/** Date and time like the server writes them: YYYY-MM-DD HH:MM:SS in local time */
+function toServerTime(date) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** The kiosk's rule: prints cost per photo, emails cost once per order */
+function getSamplePrice(photos, prints, emails) {
+  const printPrice = prints === 1 ? MOCK_SETTINGS.base_price : MOCK_SETTINGS[`price_${prints}_prints`] || 0;
+  const emailPrice = emails ? MOCK_SETTINGS.email_base_price + (emails - 1) * MOCK_SETTINGS.email_additional_price : 0;
+  return printPrice * photos + emailPrice;
+}
+
+/** Make a full order out of a sample, with the same fields as the server sends */
+function createSampleOrder(sample, index) {
+  const time = toServerTime(new Date(Date.now() - sample.hoursAgo * 3600000));
+  const photos = sample.backgrounds.length;
+  const isSame = new Set(sample.backgrounds).size === 1;
+  const backgrounds = sample.backgrounds.map(id => ({ id: String(id), name: mockBackgrounds.find(bg => bg.id === id).display_name }));
+  const firstName = sample.name.split(' ')[0].toLowerCase();
+  const addresses = Array.from({ length: sample.emails }, (_, i) => `${firstName}${i > 0 ? i + 1 : ''}@example.com`);
+
+  return {
+    id: index + 1,
+    customer_number: `GS-${time.slice(0, 10).replace(/-/g, '')}-${sample.code}`,
+    customer_name: sample.name,
+    party_size: sample.party,
+    customer_photo_path: '../public/icons/example-photo.svg',
+    photo_quantity: photos,
+    use_same_background: isSame ? 1 : 0,
+    backgrounds_data: JSON.stringify(backgrounds),
+    backgroundsData: backgrounds,
+    aiPromptsData: [],
+    background_id: backgrounds[0].id,
+    background_name: backgrounds[0].name,
+    delivery_method: sample.prints && sample.emails ? 'both' : sample.prints ? 'print' : 'email',
+    print_quantity: sample.prints,
+    email_addresses: JSON.stringify(addresses),
+    emailAddresses: addresses,
+    payment_method: sample.payment,
+    total_price: getSamplePrice(photos, sample.prints, sample.emails),
+    status_paid: sample.done >= 1 ? 1 : 0,
+    status_photo_taken: sample.done >= 2 ? 1 : 0,
+    status_emails_sent: sample.done >= 3 && sample.emails ? 1 : 0,
+    status_prints_ready: sample.done >= 4 && sample.prints ? 1 : 0,
+    status_picked_up: sample.done >= 5 && sample.prints ? 1 : 0,
+    created_at: time,
+    updated_at: time,
+    operator_notes: sample.notes || '',
+    event_name: MOCK_SETTINGS.event_name
+  };
+}
+
+const MOCK_TRANSACTIONS = SAMPLE_ORDERS.map(createSampleOrder);
+
+/** Orders per hour of one day, 24 numbers */
+function getMockHourlyData(date) {
+  const hours = Array(24).fill(0);
+  MOCK_TRANSACTIONS.forEach(t => {
+    if (t.created_at.startsWith(date)) hours[parseInt(t.created_at.slice(11, 13))]++;
+  });
   return hours;
 }
 
@@ -193,100 +218,57 @@ function generateMockHourlyData() {
 // MOCK FETCH WRAPPER
 // ============================================
 
+/**
+ * Drop-in replacement for fetch(). With the server it passes everything on.
+ * In the demo it answers from this file and changes only the lists above.
+ */
 async function mockFetch(url, options = {}) {
-  if (_serverAvailable === null) {
-    await isServerAvailable();
-  }
-
-  if (_serverAvailable) {
+  if (await isServerAvailable()) {
     return fetch(url, options);
   }
 
-  const urlStr = typeof url === 'string' ? url : url.toString();
   const method = (options.method || 'GET').toUpperCase();
+  const [path, query] = url.split('/api/')[1].split('?');
+  const [resource, id, action] = path.split('/');
+  const params = new URLSearchParams(query);
+  const data = options.body ? JSON.parse(options.body) : {};
 
-  console.log(`[DEMO] Mock ${method} ${urlStr}`);
-
-  // --- GET endpoints ---
-  if (method === 'GET') {
-    // Statistics
-    if (urlStr.includes('/api/statistics')) {
-      return mockResponse({ success: true, statistics: MOCK_STATISTICS });
+  switch (resource) {
+    case 'transactions': {
+      if (!id) return mockResponse({ success: true, transactions: MOCK_TRANSACTIONS });
+      const order = MOCK_TRANSACTIONS.find(t => t.customer_number === id);
+      if (!order) return mockResponse({ success: false, error: 'Transaction not found' }, 404);
+      if (action === 'status') Object.assign(order, { [data.field]: data.value ? 1 : 0, updated_at: toServerTime(new Date()) });
+      if (action === 'notes') Object.assign(order, { operator_notes: data.notes, updated_at: toServerTime(new Date()) });
+      return mockResponse({ success: true, transaction: order });
     }
 
-    // Analytics: orders by hour
-    if (urlStr.includes('/api/analytics/orders-by-hour')) {
-      return mockResponse({ success: true, data: generateMockHourlyData() });
-    }
+    case 'analytics':
+      return mockResponse({ success: true, hourlyData: getMockHourlyData(params.get('date')) });
 
-    // Single transaction detail
-    const txDetailMatch = urlStr.match(/\/api\/transactions\/([^/]+)$/);
-    if (txDetailMatch) {
-      const num = txDetailMatch[1];
-      const tx = MOCK_TRANSACTIONS.find(t => t.customer_number === num) || MOCK_TRANSACTIONS[0];
-      return mockResponse({ success: true, transaction: tx });
-    }
-
-    // All transactions
-    if (urlStr.includes('/api/transactions')) {
-      return mockResponse({ success: true, transactions: MOCK_TRANSACTIONS });
-    }
-
-    // Settings
-    if (urlStr.includes('/api/settings')) {
+    case 'settings':
+      if (method === 'PUT') Object.assign(MOCK_SETTINGS, data);
       return mockResponse({ success: true, settings: MOCK_SETTINGS });
-    }
 
-    // Config
-    if (urlStr.includes('/api/config')) {
-      return mockResponse(MOCK_SETTINGS);
-    }
+    case 'themes':
+      if (method === 'POST') mockThemes.push({ ...data, id: Math.max(0, ...mockThemes.map(t => t.id)) + 1 });
+      if (method === 'PUT') Object.assign(mockThemes.find(t => t.id === parseInt(id)), data);
+      if (method === 'DELETE') mockThemes = mockThemes.filter(t => t.id !== parseInt(id));
+      return mockResponse({ success: true, themes: mockThemes });
 
-    // Themes
-    if (urlStr.includes('/api/themes/enabled')) {
-      return mockResponse({ success: true, themes: MOCK_THEMES.filter(t => t.enabled) });
-    }
-    if (urlStr.includes('/api/themes')) {
-      return mockResponse({ success: true, themes: MOCK_THEMES });
-    }
-
-    // Backgrounds
-    if (urlStr.includes('/api/backgrounds/scan-directory')) {
-      return mockResponse({ success: true, backgrounds: MOCK_BACKGROUNDS });
-    }
-    if (urlStr.includes('/api/backgrounds')) {
-      const themeMatch = urlStr.match(/theme_id=(\d+)/);
-      let bgs = MOCK_BACKGROUNDS;
-      if (themeMatch) {
-        bgs = MOCK_BACKGROUNDS.filter(b => b.theme_id === parseInt(themeMatch[1]));
-      }
-      return mockResponse({ success: true, backgrounds: bgs });
+    case 'backgrounds': {
+      if (method === 'POST') return mockResponse({ success: false, error: 'The demo cannot take pictures. That needs the server.' });
+      const themeId = params.get('theme_id');
+      const count = mockBackgrounds.length;
+      if (method === 'PUT') Object.assign(mockBackgrounds.find(bg => bg.id === parseInt(id)), data);
+      if (method === 'DELETE') mockBackgrounds = id === 'clear-all' ? [] : mockBackgrounds.filter(bg => bg.id !== parseInt(id));
+      return mockResponse({
+        success: true,
+        count,
+        backgrounds: mockBackgrounds.filter(bg => !themeId || bg.theme_id === parseInt(themeId))
+      });
     }
   }
 
-  // --- Write operations (POST/PUT/DELETE) ---
-  if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
-    console.warn(`[DEMO] Write operation blocked in demo mode: ${method} ${urlStr}`);
-
-    // Transaction status update
-    if (urlStr.includes('/status')) {
-      return mockResponse({ success: true, message: 'Demo mode - status not updated' });
-    }
-
-    // Transaction notes
-    if (urlStr.includes('/notes')) {
-      return mockResponse({ success: true, message: 'Demo mode - notes not saved' });
-    }
-
-    // Open folder search
-    if (urlStr.includes('/open-folder-search')) {
-      return mockResponse({ success: true, message: 'Demo mode - folder not opened' });
-    }
-
-    return mockResponse({ success: true, message: 'Demo mode - changes not saved' });
-  }
-
-  // Fallback
-  console.warn(`[DEMO] Unhandled mock request: ${method} ${urlStr}`);
-  return mockResponse({ success: true, message: 'Demo mode' });
+  return mockResponse({ success: false, error: 'Not part of the demo' }, 404);
 }
