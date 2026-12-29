@@ -1,28 +1,46 @@
 # Greenscreen Kiosk
 
-A photo booth kiosk that asks one thing at a time.
+A kiosk for a green screen photo booth. It takes customers through their order one question at a time, from the number of photos to the receipt.
 
-This was a group project for a user experience class in fall 2025. The old kiosk of a green screen photo booth asked for pictures, prints, emails and payment on one crowded screen. In this version every question has its own screen. Lenny Paz led the project and built the demo.
+[![The first step at the kiosk asks one question: How many photos would you like? A row of dots at the bottom shows the ten steps of an order.](docs/kiosk.jpg)](https://lennypaz.github.io/GreenscreenKiosk/)
 
-## Try it
+**[Try it in your browser](https://lennypaz.github.io/GreenscreenKiosk/)**
 
-Open https://lennypaz.github.io/GreenscreenKiosk/ on a phone or a computer. An order takes about a minute.
+An old kiosk asked for pictures, prints, emails and payment on one screen. For a class in user experience design in fall 2025, I led the redesign and built this demo.
 
-The online version is a demo without a server:
+The page above is a public demo. Its server isn’t running there:
 
 - Nothing is charged or sent. The payment is pretend.
-- Names, email addresses and pictures stay in the page's memory. They are gone after the order or when you close the page.
-- The ID photo is a drawing. You can use your own camera if you want to, and that picture stays on your device.
-- "Your own idea, made by AI" shows how a background from the customer's own idea would work. No AI is connected to the demo. It has a picture for each of six ideas, and OpenAI's image model made those ahead of time.
-- If nobody touches the page for 90 seconds, it asks if you are still there and then clears the order.
+- The ID photo is a drawing. You can use your own camera if you want to.
+- “Your own idea, made by AI” shows how a background from the customer’s own idea would work. No AI is connected. The demo has a picture for each of six ideas, made with AI ahead of time.
 
-You can also download the folder and open `index.html`. That is the same demo.
+## What you can do
 
-## Run it with the server
+- Place a pretend order from start to receipt.
+- Go through one question per screen. A row of dots shows how far you are, and the price updates as you go.
+- Pick one of 28 backgrounds, or type an idea of your own.
+- Don’t touch it for 90 seconds. The kiosk asks if you’re still there and then clears the order.
+- Open the [operator dashboard](https://lennypaz.github.io/GreenscreenKiosk/operator/). In the demo it shows made-up orders.
+
+## How it’s built
+
+- The kiosk is plain HTML, CSS and JavaScript without a build step: `index.html`, `src/kiosk.js` and `src/style.css`. `src/mock-data.js` has the sample settings for the demo.
+- `operator/` has the dashboard and the settings page for the person who runs the booth.
+- `server/` has the server: Node.js with Express, and an SQLite database (sql.js) that it creates in `data/transactions.db`.
+- With an OpenAI key, the server can ask OpenAI’s image model for a background. I haven’t tried that part with a real key.
+
+## How to run it
+
+The demo needs nothing. Clone the repository and open `index.html` in a browser.
+
+```bash
+git clone https://github.com/LennyPaz/GreenscreenKiosk.git
+```
 
 With the server, orders are saved and show up in the operator dashboard. You need [Node.js](https://nodejs.org/).
 
 ```bash
+cd GreenscreenKiosk
 npm install
 npm start
 ```
@@ -30,40 +48,6 @@ npm start
 - Kiosk: http://localhost:5000
 - Operator dashboard: http://localhost:5000/operator
 
-The server creates its database in `data/transactions.db` when it starts for the first time.
+This is a class prototype. It doesn’t send emails, take payments or print photos. The PIN of the dashboard is checked in the browser only, so it doesn’t protect real customer data.
 
-This is a class prototype. It doesn't send emails, take payments or print photos. The PIN of the dashboard is checked in the browser only, so it doesn't protect real customer data.
-
-### Backgrounds made by AI
-
-Start the server with an OpenAI key and switch on "Enable AI Custom Backgrounds" on the settings page:
-
-```bash
-OPENAI_API_KEY=your-key npm start
-```
-
-OpenAI charges for every picture. This part hasn't been tried with a real key yet.
-
-## The operator dashboard
-
-The dashboard lists the orders and shows the next open step of each one: payment, photo, emails, prints, pickup. On the settings page the operator changes prices, payment methods and backgrounds.
-
-Without the server the dashboard opens with made-up orders. Orders from the online kiosk don't show up there.
-
-## Files
-
-```
-index.html                       The page of the kiosk
-src/kiosk.js                     All steps of an order
-src/mock-data.js                 Sample settings for the demo
-src/style.css                    The look, for kiosk screens, laptops, tablets and phones
-public/backgrounds/              The 28 background photos
-public/backgrounds/small/        Small versions for the list
-public/backgrounds/ai/           The six pictures the demo has instead of an AI
-public/order-status.html         Example of a status page, the QR code on the receipt opens it
-public/config.txt                Settings the server reads when it starts for the first time
-operator/                        Dashboard and settings page
-server/                          Server and database (Node.js, Express, SQLite)
-```
-
-The kiosk is plain HTML, CSS and JavaScript without a build step.
+This project on LennyPaz.com: [Photo booth kiosk](https://LennyPaz.com/work/#kiosk)
